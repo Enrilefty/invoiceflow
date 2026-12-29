@@ -2,9 +2,9 @@
 
 InvoiceFlow is an MIT-licensed invoicing and payment tracker for freelancers. Create and send invoices, record payments, and see what is still owed. Balances are calculated from ledger entries instead of an editable balance field.
 
-[Quick start](#quick-start) · [Screenshots](#screenshots) · [Contributing](#contributing) · [API reference](docs/api.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Contributing](#contributing) · [API reference](docs/api.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Read-only demo](docs/demo.md) · [Quotations](docs/quote-and-tax-design.md)
 
-> **Development prototype.** Use synthetic records and optional integrations in test mode. This project needs durable transactions, tested backups and a separate security review before use with real financial data.
+> **Development prototype.** Use synthetic records and optional integrations in test mode. The opt-in transactional write mode and backup/restore tools have synthetic-data regression coverage; production use still requires an independent security review, a verified replica set and a rehearsed migration/reconciliation plan.
 
 ## What you can do
 
@@ -94,11 +94,11 @@ React SPA (:5173) ── /api proxy ──> Express (:3000) ──> MongoDB
 | Payment recorded | `PAYMENT` decreases the balance owed. |
 | Unpaid invoice voided | `REVERSAL` offsets the invoice charge. |
 
-Invoice totals, ledger entries and payment amounts are stored as integer minor units (paise for INR). The app calculates balances from ledger entries. Mongoose guards ordinary model-level changes to ledger entries; this is not a tamper-proof audit store. Payment retries use idempotency keys, and invoice mutations are serialized within a single server process, not across multiple instances.
+Invoice totals, ledger entries and payment amounts are stored as integer minor units (paise for INR). The app calculates balances from ledger entries. Mongoose guards ordinary model-level changes to ledger entries; this is not a tamper-proof audit store. Payment retries use idempotency keys. The default standalone development mode serializes invoice mutations within a single process; the opt-in MongoDB replica-set mode uses transactions and database write conflicts to coordinate independent processes. Production startup requires transactional mode.
 
 <a name="e-actor-wise-api-docs"></a>
 
-See the [API reference](docs/api.md) for routes, role boundaries and examples.
+See the [API reference](docs/api.md) for routes, role boundaries and examples. See [transactional financial writes](docs/FINANCIAL_TRANSACTIONS.md) and [backup and recovery](docs/backup-and-recovery.md) before operating a database.
 
 ## License
 

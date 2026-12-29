@@ -16,6 +16,7 @@ import { errorMiddleware } from './middleware/error.middleware.js';
 import authRoutes from './routes/auth.routes.js';
 import clientRoutes from './routes/client.routes.js';
 import invoiceRoutes from './routes/invoice.routes.js';
+import quoteRoutes from './routes/quote.routes.js';
 import analyticsRoutes from './routes/analytics.routes.js';
 import adminRoutes from './routes/admin.routes.js';
 
@@ -43,6 +44,7 @@ app.use(cookieParser());
 app.use('/api/finance', express.json({ limit: '4300kb' }), financeRoutes);
 // Body parsing
 app.use('/api/invoices', express.json({ limit: '512kb' }));
+app.use('/api/quotes', express.json({ limit: '512kb' }));
 app.use(express.json());
 
 // Health check
@@ -63,6 +65,7 @@ app.get('/api/payments/:id/receipt', authMiddleware, workspace('payments'), requ
 app.use('/api/auth', authRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/quotes', quoteRoutes);
 app.use('/api/analytics', analyticsRoutes);
 app.use('/api/admin', adminRoutes);
 

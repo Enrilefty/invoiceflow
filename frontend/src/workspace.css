@@ -310,3 +310,20 @@ button.receipt { padding-inline: 10px; font-size: 12px; }
   .dashboard .actions { flex-wrap: wrap; }
   .dashboard .actions button { width: 100%; }
 }
+
+/* Invoice/quote templates: the sample layout reflects PDF header alignment. */
+.template-picker { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 18px; }
+.template-choice { display: grid; justify-items: center; gap: 7px; padding: 10px 5px; width: 100%; }
+.template-choice[aria-pressed="true"] { outline: 2px solid var(--accent, #4f46e5); outline-offset: 2px; }
+.template-swatch { --brand: #111827; --tint: #f3f4f6; display: grid; justify-items: end; gap: 4px; width: 60px; height: 47px; background: white; border: 1px solid #d4d7df; border-top: 4px solid var(--brand); padding: 5px; }
+.template-choice.Indigo .template-swatch { --brand: #4f46e5; --tint: #eeedff; }
+.template-choice.Forest .template-swatch { --brand: #06755e; --tint: #e7f5ef; justify-items: start; }
+.template-swatch i { height: 5px; width: 100%; background: var(--tint); display: block; }
+.template-swatch i:first-child { width: 80%; background: var(--brand); }
+.template-swatch i:last-child { width: 65%; }
+.paper.Classic header { background: #f3f4f6; padding: 12px; }
+.paper.Forest header { background: #e7f5ef; padding: 12px; }
+.quote-page .quote-number { overflow-wrap: anywhere; }
+@media (max-width: 540px) { .quote-page h1.quote-number { font-size: 1.2rem; } }
+.quote-page .quote-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.quote-page .quote-summary { overflow-wrap: anywhere; }

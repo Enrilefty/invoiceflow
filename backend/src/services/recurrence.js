@@ -1,6 +1,7 @@
 import { Invoice } from '../models/invoice.model.js';
 import { getNextInvoiceNumber, invoiceOptions } from './invoice.service.js';
-import { withLock } from '../utils/lock.js';
+import { invoiceForWrite, withFinancialWrite } from '../utils/financial-write.js';
+import { assertReconciled } from './ledger.service.js';
 
 export function nextDate(date, frequency, anchor = date) {
   const next = new Date(date);
@@ -18,11 +19,12 @@ export function nextDate(date, frequency, anchor = date) {
 // restart between saving the child and advancing the original schedule.
 export async function runSchedules(now = new Date()) {
   const due = { nextRun: { $lte: now }, status: { $in: ['SENT', 'PARTIALLY_PAID', 'PAID'] } };
-  for await (const row of Invoice.find(due).select('_id').cursor()) {
+  for await (const row of Invoice.find(due).select('_id nextRun').cursor()) {
     try {
-      await withLock('invoice-' + row.id, async () => {
-        const source = await Invoice.findOne({ _id: row._id, ...due });
+      await withFinancialWrite(row._id, async session => {
+        const source = await invoiceForWrite({ _id: row._id, ...due, nextRun: row.nextRun }, session);
         if (!source) return;
+        await assertReconciled(source, session);
         const issueDate = source.nextRun;
         const occurrence = source.id + ':' + issueDate.toISOString();
         const days = Math.max(0, Math.round((Date.parse(source.dueDate.toISOString().slice(0, 10)) -
@@ -30,17 +32,17 @@ export async function runSchedules(now = new Date()) {
         const dueDate = new Date(issueDate);
         dueDate.setUTCHours(0, 0, 0, 0);
         dueDate.setUTCDate(dueDate.getUTCDate() + days);
-        if (!await Invoice.exists({ occurrence })) {
+        if (!await Invoice.exists({ occurrence }).session(session)) {
           const { freelancer, client, items, subtotal, taxRate, taxAmount, discountRate,
             discountAmount, total, notes, currency } = source;
-          await Invoice.create({
+          await new Invoice({
             ...invoiceOptions(source), seller: source.seller, frequency: 'none', freelancer, client, items,
             subtotal, taxRate, taxAmount, discountRate, discountAmount, total, notes,
-            currency, occurrence, issueDate, dueDate, number: await getNextInvoiceNumber(freelancer),
-          });
+            currency, occurrence, issueDate, dueDate, number: await getNextInvoiceNumber(freelancer, session),
+          }).save({ session });
         }
         await Invoice.updateOne({ _id: source._id, nextRun: issueDate },
-          { $set: { nextRun: nextDate(issueDate, source.frequency, source.sentAt) } });
+          { $set: { nextRun: nextDate(issueDate, source.frequency, source.sentAt) } }, { session });
       });
     } catch (err) { console.error('Schedule failed', row.id, err.message); }
   }

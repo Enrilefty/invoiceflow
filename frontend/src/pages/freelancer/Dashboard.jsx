@@ -115,7 +115,7 @@ function Activity({ data }) {
   </section>;
 }
 
-export default function FreelancerDashboard() {
+export default function FreelancerDashboard({ readOnlyDemo = false } = {}) {
   const { can, hidden } = useWorkspace();
   const [data, setData] = useState(null);
   const [error, setError] = useState(false);
@@ -133,7 +133,7 @@ export default function FreelancerDashboard() {
     <div className="topbar">
       <h1>Dashboard</h1>
       <div className="actions">
-          <Widgets/>
+          {!readOnlyDemo && <Widgets/>}
           {can('clients') && <Link className="btn outline" to="/freelancer/clients?add=1"><UserPlus size={17}/>Add client</Link>}
           {can('billing') && <Link className="btn" to={invoices + '/new'}><Plus size={18}/>New invoice</Link>}
       </div>

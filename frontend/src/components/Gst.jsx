@@ -1,6 +1,6 @@
 import { formatMoney } from '../utils/formatters';
 
-export function GstForm({ form, change }) {
+export function GstForm({ form, change, quotation = false }) {
   const g = form.gst;
   if (form.currency !== 'INR') return null;
   const fields = [
@@ -10,7 +10,7 @@ export function GstForm({ form, change }) {
   ];
   return <section className="card">
     <label className="gst-toggle"><input type="checkbox" checked={!!g}
-      onChange={e => change({ gst: e.target.checked ? { mode: 'local' } : null })}/> GST tax invoice</label>
+      onChange={e => change({ gst: e.target.checked ? { mode: 'local' } : null })}/> {quotation ? 'GST estimate details' : 'GST tax invoice'}</label>
     {g && <>
       <p className="muted">Single rate and classification for all items. Regular supplies only, without reverse charge.</p>
       <label>Tax treatment

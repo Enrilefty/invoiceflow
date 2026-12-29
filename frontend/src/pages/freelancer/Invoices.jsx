@@ -11,7 +11,7 @@ const statuses = ['DRAFT', 'SENT', 'PARTIALLY_PAID', 'PAID', 'VOID'];
 const columns = { number: 'Number', issueDate: 'Issue date', dueDate: 'Due date', total: 'Total', status: 'Status' };
 const filters = { from: 'Issued from', to: 'Issued through', min: 'Minimum amount', max: 'Maximum amount' };
 
-export function InvoicesPage() {
+export function InvoicesPage({ readOnlyDemo = false } = {}) {
   const { can } = useWorkspace();
   const [params, setParams] = useSearchParams();
   const [response, setResponse] = useState(null);
@@ -98,7 +98,7 @@ export function InvoicesPage() {
         {Object.entries(columns).map(([key, label]) => ['asc', 'desc'].map(order =>
           <option key={key + order} value={key + ':' + order}>{label} {order === 'asc' ? '↑' : '↓'}</option>))}
       </select>
-      {!!rows.length && <div className="bulk">
+      {!readOnlyDemo && !!rows.length && <div className="bulk">
         <label><input type="checkbox" checked={selected.length === rows.length} onChange={e => setSelected(e.target.checked ? rows : [])}/> Select page</label>
         {selected.length > 0 && <>
           <span>{selected.length} selected</span>
@@ -112,10 +112,10 @@ export function InvoicesPage() {
         ? <button className="secondary" onClick={() => setParams({})}>No matches. Show all invoices</button>
         : 'Create your first invoice to start tracking payments.'}</div>}
       {!!rows.length && <table>
-        <thead><tr><th aria-label="Select"/>{heading('number')}<th>Client</th>{heading('issueDate')}{heading('dueDate')}{heading('total')}{heading('status')}<th aria-label="Duplicate"/></tr></thead>
+        <thead><tr>{!readOnlyDemo && <th aria-label="Select"/>}{heading('number')}<th>Client</th>{heading('issueDate')}{heading('dueDate')}{heading('total')}{heading('status')}{!readOnlyDemo && <th aria-label="Duplicate"/>}</tr></thead>
         <tbody>{rows.map(inv => <tr key={inv._id}>
-          <td data-label="Select"><input type="checkbox" aria-label={'Select ' + inv.number} checked={selected.includes(inv)}
-            onChange={e => setSelected(e.target.checked ? [...selected, inv] : selected.filter(r => r !== inv))}/></td>
+          {!readOnlyDemo && <td data-label="Select"><input type="checkbox" aria-label={'Select ' + inv.number} checked={selected.includes(inv)}
+            onChange={e => setSelected(e.target.checked ? [...selected, inv] : selected.filter(r => r !== inv))}/></td>}
           <td data-label="Number"><Link to={'/freelancer/invoices/' + inv._id}>{inv.number}</Link>
             {inv.nextRun && <small>Next draft {formatDate(inv.nextRun)}</small>}</td>
           <td data-label="Client">{inv.client?.name || '—'}</td>
@@ -123,8 +123,8 @@ export function InvoicesPage() {
           <td data-label="Due date">{formatDate(inv.dueDate)} {inv.isOverdue && <span className="badge overdue">Overdue</span>}</td>
           <td data-label="Total" className="num">{formatMoney(inv.total, inv.currency)}</td>
           <td data-label="Status"><StatusBadge status={inv.status}/></td>
-          <td data-label="Duplicate">{can('billing') && <Link className="duplicate" aria-label={'Duplicate ' + inv.number} title="Duplicate invoice"
-            to={'/freelancer/invoices/new?copy=' + inv._id}><Copy size={17}/></Link>}</td>
+          {!readOnlyDemo && <td data-label="Duplicate">{can('billing') && <Link className="duplicate" aria-label={'Duplicate ' + inv.number} title="Duplicate invoice"
+            to={'/freelancer/invoices/new?copy=' + inv._id}><Copy size={17}/></Link>}</td>}
         </tr>)}</tbody>
       </table>}
       {result?.pages > 1 && <div className="bulk">
