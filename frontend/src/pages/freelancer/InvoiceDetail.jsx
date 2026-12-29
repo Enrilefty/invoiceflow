@@ -11,7 +11,7 @@ import { Modal, ModalTrigger, StatusBadge, Toast } from '../../components/Modal'
 
 const METHODS = ['CASH', 'BANK_TRANSFER', 'UPI', 'CARD', 'OTHER'];
 
-export function InvoiceDetailPage() {
+export function InvoiceDetailPage({ readOnlyDemo = false } = {}) {
   const { can } = useWorkspace();
   const { id } = useParams();
   const navigate = useNavigate();
@@ -98,7 +98,7 @@ export function InvoiceDetailPage() {
         <h1>{invoice.number} <StatusBadge status={invoice.status} /> {invoice.isOverdue && <span className="badge overdue">Overdue</span>}</h1>
         <div style={{ display: 'flex', gap: '0.5rem' }}>
           {can('billing') && <Link className="btn outline" to={'/freelancer/invoices/new?copy=' + id}>Duplicate</Link>}
-          <button className="secondary" onClick={downloadPdf}>Download PDF</button>
+          {!readOnlyDemo && <button className="secondary" onClick={downloadPdf}>Download PDF</button>}
           {can('billing') && invoice.status === 'DRAFT' && <>
             <Link to={`/freelancer/invoices/${id}/edit`} className="btn" style={{ textDecoration: 'none' }}>Edit</Link>
             <button onClick={send}>Send</button>
@@ -179,7 +179,7 @@ export function InvoiceDetailPage() {
               <div className="empty">No payments recorded.</div>
             ) : (
               <table>
-                <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th>Status</th><th>Receipt</th></tr></thead>
+                <thead><tr><th>Date</th><th>Method</th><th>Reference</th><th className="num">Amount</th><th>Status</th>{!readOnlyDemo && <th>Receipt</th>}</tr></thead>
                 <tbody>
                   {payments.map(p => (
                     <tr key={p._id}>
@@ -187,7 +187,7 @@ export function InvoiceDetailPage() {
                       <td data-label="Method">{p.method.replace('_', ' ')}</td>
                       <td data-label="Reference">{p.reference || '—'}</td>
                       <td data-label="Amount" className="num">{formatMoney(p.amount, invoice.currency)}</td>
-                      <td data-label="Status">{p.status}</td><td data-label="Receipt"><Receipt payment={p}/></td>
+                      <td data-label="Status">{p.status}</td>{!readOnlyDemo && <td data-label="Receipt"><Receipt payment={p}/></td>}
                     </tr>
                   ))}
                 </tbody>

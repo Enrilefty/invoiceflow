@@ -28,6 +28,8 @@ const invoiceSchema = new mongoose.Schema({
     ref: 'Client',
     required: [true, 'Client is required'],
   },
+  // Internal link for a converted estimate; not a writable public invoice option.
+  sourceQuote: { type: mongoose.Schema.Types.ObjectId, ref: 'Quote', immutable: true },
   number: {
     type: String,
     required: [true, 'Invoice number is required'],

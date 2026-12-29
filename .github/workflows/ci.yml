@@ -39,6 +39,8 @@ jobs:
         run: ./node_modules/.bin/playwright install --with-deps --only-shell chromium
       - name: Run browser regression tests
         run: node --test tests/modal-keyboard.mjs tests/invoice-filters.mjs
+      - name: Build and test the isolated synthetic demo
+        run: npm run test:demo
 
   backend:
     name: Backend integration tests
@@ -66,6 +68,24 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Copy and verify Database Tools from the pinned MongoDB service
+        env:
+          MONGO_SERVICE_ID: ${{ job.services.mongo.id }}
+        run: |
+          [[ "$MONGO_SERVICE_ID" =~ ^[0-9a-f]{64}$ ]]
+          image='mongo@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208'
+          [[ "$(docker inspect --format '{{.Image}}' "$MONGO_SERVICE_ID")" == "$(docker image inspect --format '{{.Id}}' "$image")" ]]
+          tools=$(mktemp -d "$RUNNER_TEMP/invoiceflow-db-tools.XXXXXX")
+          for tool in mongodump mongorestore; do
+            source="$(docker exec "$MONGO_SERVICE_ID" sh -ec 'command -v "$1"' sh "$tool")"
+            [[ "$source" == "/usr/bin/$tool" ]]
+            expected="$(docker exec "$MONGO_SERVICE_ID" sha256sum "$source" | cut -d ' ' -f 1)"
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
+            docker cp -L "$MONGO_SERVICE_ID:$source" "$tools/$tool"
+            printf '%s  %s\n' "$expected" "$tools/$tool" | sha256sum --check
+            "$tools/$tool" --version
+          done
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
       - name: Install backend dependencies
         run: npm ci --no-audit --no-fund
       - name: Run tests against the disposable MongoDB service
@@ -78,6 +98,94 @@ jobs:
             exit 1
           fi
           npm test
+      - name: Exercise private backup and new-database restore using real tools
+        env:
+          INVOICEFLOW_RECOVERY_TEST_URI: mongodb://127.0.0.1:27017/invoiceflow_recovery_test
+        run: |
+          [[ "$INVOICEFLOW_RECOVERY_TEST_URI" == 'mongodb://127.0.0.1:27017/invoiceflow_recovery_test' ]]
+          node --test tests/recovery.integration.test.js
+
+  replica-finance:
+    name: Replica-set financial integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    env:
+      REPLICA_CONTAINER: invoiceflow-ci-replica-${{ github.run_id }}-${{ github.run_attempt }}
+      MONGO_IMAGE: mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+    services:
+      standalone:
+        image: mongo:7.0.50@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+        ports:
+          - '127.0.0.1:37101:27017'
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'quit(db.adminCommand({ ping: 1 }).ok ? 0 : 1)'"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install backend dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Start and initialize a disposable single-member replica set
+        run: |
+          # Use the same port both inside and outside the container so replica
+          # discovery resolves on the runner and inside the MongoDB container.
+          # Test commands are enabled ONLY for the opt-in ambiguous-commit test.
+          docker run --detach --name "$REPLICA_CONTAINER" \
+            --publish 127.0.0.1:37102:37102 "$MONGO_IMAGE" \
+            mongod --bind_ip_all --port 37102 --replSet invoiceflow_fin_test \
+            --setParameter enableTestCommands=1
+          wait_for() {
+            local expression="$1"
+            for attempt in {1..30}; do
+              if timeout 5s docker exec "$REPLICA_CONTAINER" mongosh --norc --quiet \
+                --host 127.0.0.1 --port 37102 --eval "$expression"; then
+                return 0
+              fi
+              sleep 2
+            done
+            echo 'Disposable replica set did not become ready' >&2
+            return 1
+          }
+          wait_for 'quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)'
+          timeout 30s docker exec "$REPLICA_CONTAINER" mongosh --norc --quiet \
+            --host 127.0.0.1 --port 37102 --eval \
+            'quit(rs.initiate({ _id: "invoiceflow_fin_test", members: [{ _id: 0, host: "127.0.0.1:37102" }] }).ok === 1 ? 0 : 1)'
+          wait_for 'const hello = db.hello(); quit(hello.isWritablePrimary && hello.setName === "invoiceflow_fin_test" ? 0 : 1)'
+      - name: Verify transactions, contention, rollback, and fail-closed startup
+        env:
+          TEST_TRANSACTION_MONGO_URI: mongodb://127.0.0.1:37102/invoiceflow_finance_transaction_test?replicaSet=invoiceflow_fin_test
+          TEST_TRANSACTION_STANDALONE_URI: mongodb://127.0.0.1:37101/invoiceflow_finance_transaction_test
+          TEST_TRANSACTION_FAILPOINTS: '1'
+        run: |
+          [[ "$TEST_TRANSACTION_MONGO_URI" == 'mongodb://127.0.0.1:37102/invoiceflow_finance_transaction_test?replicaSet=invoiceflow_fin_test' ]]
+          [[ "$TEST_TRANSACTION_STANDALONE_URI" == 'mongodb://127.0.0.1:37101/invoiceflow_finance_transaction_test' ]]
+          [[ "$TEST_TRANSACTION_FAILPOINTS" == 1 ]]
+          node --test --test-concurrency=1 tests/financial-transactions.test.js
+      - name: Verify quote conversion in transactional mode
+        env:
+          FINANCIAL_WRITE_MODE: transactional
+          TEST_MONGO_URI: mongodb://127.0.0.1:37102/invoiceflow_quote_transaction_test?replicaSet=invoiceflow_fin_test
+        run: |
+          [[ "$FINANCIAL_WRITE_MODE" == transactional ]]
+          [[ "$TEST_MONGO_URI" == 'mongodb://127.0.0.1:37102/invoiceflow_quote_transaction_test?replicaSet=invoiceflow_fin_test' ]]
+          node --test --test-concurrency=1 tests/quotes.test.js
+      - name: Remove the disposable replica and anonymous data volumes
+        if: always()
+        run: |
+          if docker container inspect "$REPLICA_CONTAINER" >/dev/null 2>&1; then
+            docker rm --force --volumes "$REPLICA_CONTAINER"
+          fi
 
   compose-smoke:
     name: Docker Compose smoke test

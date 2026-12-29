@@ -6,6 +6,11 @@ Selected user-facing changes in the default branch. These entries describe merge
 
 ### Added
 
+- Opt-in transactional financial writes on MongoDB replica sets, read-only reconciliation, private backup/verify/restore tooling and fail-closed financial integrity checks.
+- Immutable quotations with branded PDF downloads and idempotent conversion into editable invoice drafts; improved multipage PDF layouts.
+- Standalone read-only sample workspace built from the real frontend with fictional records and no application backend.
+- Receipt validation and audit route redaction, plus non-sensitive server errors.
+
 - Contributor issue and pull request templates, conduct and security policies, native quick start and local Docker Compose development guidance, plus a proposed roadmap.
 - CI for frontend, backend and dependency review, and Dependabot update configuration.
 
@@ -24,5 +29,7 @@ Selected user-facing changes in the default branch. These entries describe merge
 ### Compatibility notes
 
 - Use Node.js 22.12 or newer and a local MongoDB server for development. See [Quick start](README.md#quick-start).
+- Production startup now requires `FINANCIAL_WRITE_MODE=transactional` and a suitable replica set with existing required indexes; local standalone development remains supported. No existing data is migrated automatically.
+- Multiple tax rates are designed but not implemented, and backups are not automatically encrypted.
 - Upgrading does not rewrite preexisting ledger entries. Reconcile data created before the reversal fixes separately before relying on historical balances.
 - Email and payment integrations remain optional. Check the [configuration and reconciliation notes](README.md#optional-configuration) before using those integrations outside the local demo.

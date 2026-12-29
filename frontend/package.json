@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:modal": "npm run build && node --test tests/modal-keyboard.mjs",
-    "test:invoice-filters": "npm run build && node --test tests/invoice-filters.mjs"
+    "test:invoice-filters": "npm run build && node --test tests/invoice-filters.mjs",
+    "build:demo": "vite build --config vite.demo.config.js",
+    "preview:demo": "vite preview --config vite.demo.config.js",
+    "test:demo": "npm run build:demo && node --test tests/demo.mjs"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^6.0.0",

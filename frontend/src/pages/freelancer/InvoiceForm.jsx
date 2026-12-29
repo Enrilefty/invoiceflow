@@ -14,17 +14,17 @@ const initial = {
   notes: '', terms: '', template: 'Indigo', frequency: 'none', dueDate: '', logo: '', signature: '',
 };
 
-export function InvoiceFormPage() {
+export function InvoiceFormPage({ quotation = false }) {
   const { id } = useParams();
   const [search] = useSearchParams();
-  const copy = id ? null : search.get('copy');
+  const copy = id || quotation ? null : search.get('copy');
   const { can, scope, business, owner, shared } = useWorkspace();
   if (!can('billing')) return <p>Invoice editing requires billing access.</p>;
-  const cacheKey = ['invoiceflow', scope, id || (copy ? 'copy-' + copy : 'new')].join(':');
-  return <Editor key={cacheKey} {...{ id, copy, cacheKey, business, shared }} user={{ ...owner, name: business.name || owner.name }}/>;
+  const cacheKey = ['invoiceflow', scope, quotation ? 'new-quote' : id || (copy ? 'copy-' + copy : 'new')].join(':');
+  return <Editor key={cacheKey} {...{ id, copy, cacheKey, business, shared, quotation }} user={{ ...owner, name: business.name || owner.name }}/>;
 }
 
-function Editor({ id, copy, user, cacheKey, business, shared }) {
+function Editor({ id, copy, user, cacheKey, business, shared, quotation }) {
   const navigate = useNavigate();
   const { switchCurrency } = useOutletContext();
   const isEdit = !!id;
@@ -55,7 +55,7 @@ function Editor({ id, copy, user, cacheKey, business, shared }) {
           base.dueDate = id ? inv.dueDate.slice(0, 10) : '';
           if (copy) base.frequency = 'none';
         }
-        setClients(list.data.clients);
+        setClients(quotation ? list.data.clients.filter(client => !client.archived) : list.data.clients);
         setOriginal(base);
         let restored;
         try { restored = JSON.parse((shared ? sessionStorage : localStorage).getItem(cacheKey)); } catch { /* unavailable */ }
@@ -88,9 +88,14 @@ function Editor({ id, copy, user, cacheKey, business, shared }) {
     setBusy(true);
     try {
       const payload = { ...form, discountRate: Number(form.discountRate), taxRate: Number(form.taxRate) };
-      const res = id ? await api.put('/invoices/' + id, payload) : await api.post('/invoices', payload);
+      const res = quotation ? await api.post('/quotes', { ...payload, validUntil: form.dueDate, frequency: 'none' })
+        : id ? await api.put('/invoices/' + id, payload) : await api.post('/invoices', payload);
       clearLocal();
       switchCurrency(form.currency);
+      if (quotation) {
+        navigate('/freelancer/quotes/' + res.data.quote._id, { replace: true });
+        return;
+      }
       navigate('/freelancer/invoices/' + res.data.invoice._id, {
         replace: true, state: { message: id ? 'Draft updated' : 'Draft created' },
       });
@@ -104,12 +109,13 @@ function Editor({ id, copy, user, cacheKey, business, shared }) {
     ? <div className="error-text" role="alert">{error}</div>
     : <div className="skeleton" role="status">Loading clients…</div>;
   if (!clients.length) return <div className="empty">
-    Add a client before creating your first invoice. <Link to="/freelancer/clients?add=1">Add client</Link>
+    Add a client before creating your first {quotation ? 'quote' : 'invoice'}. <Link to="/freelancer/clients?add=1">Add client</Link>
   </div>;
 
   return (
     <div>
-      <h1>{isEdit ? 'Edit draft invoice' : copy ? 'Duplicate invoice' : 'New invoice'}</h1>
+      <h1>{quotation ? 'New quotation' : isEdit ? 'Edit draft invoice' : copy ? 'Duplicate invoice' : 'New invoice'}</h1>
+      {quotation && <p className="muted">Save an estimate for your client. It will not create an invoice, payment or ledger entry.</p>}
       {error && <div className="error-text" role="alert">{error}</div>}
 
       <div className="editor">
@@ -132,14 +138,14 @@ function Editor({ id, copy, user, cacheKey, business, shared }) {
               </select>
             </div>
             <div>
-              <label htmlFor="duedate">Due date *</label>
+              <label htmlFor="duedate">{quotation ? 'Valid until' : 'Due date'} *</label>
               <input id="duedate" type="date" value={form.dueDate} onChange={set('dueDate')} required />
             </div>
           </div>
         </div>
 
         <div className="card">
-          <label>Invoice currency
+          <label>{quotation ? 'Quotation currency' : 'Invoice currency'}
             <select value={form.currency} onChange={e => change({ currency: e.target.value, gst: null })}>
               {currencies.map(c => <option key={c}>{c}</option>)}
             </select>
@@ -186,23 +192,23 @@ function Editor({ id, copy, user, cacheKey, business, shared }) {
           <input id="terms" value={form.terms} maxLength={500} onChange={set('terms')} placeholder="e.g. Bank transfer within 14 days"/>
           <label htmlFor="notes">Notes</label>
           <textarea id="notes" value={form.notes} onChange={set('notes')} placeholder="Optional notes"/>
-          <label htmlFor="frequency">Repeat after sending</label>
+          {!quotation && <><label htmlFor="frequency">Repeat after sending</label>
           <select id="frequency" value={form.frequency} onChange={set('frequency')}>
             <option value="none">One time</option>
             <option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="yearly">Yearly</option>
           </select>
-          {form.frequency !== 'none' && <p className="muted">Each cycle creates a draft with the same payment window. Review and send it manually.</p>}
+          {form.frequency !== 'none' && <p className="muted">Each cycle creates a draft with the same payment window. Review and send it manually.</p>}</>}
         </div>
-        <GstForm form={form} change={change}/>
+        <GstForm quotation={quotation} form={form} change={change}/>
         <Branding {...{ form, change, setError, setUploading }}/>
         {error && <p className="error-text">{error}</p>}
         <div className="actions">
-          <button type="submit">{busy ? 'Saving…' : isEdit ? 'Save changes' : 'Create draft'}</button>
+          <button type="submit">{busy ? 'Saving…' : quotation ? 'Create quote' : isEdit ? 'Save changes' : 'Create draft'}</button>
           <button type="button" className="secondary" onClick={() => navigate(-1)}>Cancel</button>
         </div>
         </fieldset>
       </form>
-      <InvoicePreview form={form} user={user} client={clients.find(c => c._id === form.clientId)}/>
+      <InvoicePreview quotation={quotation} form={form} user={user} client={clients.find(c => c._id === form.clientId)}/>
       </div>
     </div>
   );

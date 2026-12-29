@@ -2,7 +2,7 @@ import { useWorkspace } from '../context/Workspace';
 import { WorkspaceTools } from './WorkspaceTools';
 import { currencies } from '../utils/currency';
 import { useState } from 'react';
-import { LayoutDashboard, FileText, Users, Wallet, Receipt, ChartColumn, PanelLeft, LogOut, Moon, Sun } from 'lucide-react';
+import { LayoutDashboard, FileText, FileCheck, Users, Wallet, Receipt, ChartColumn, PanelLeft, LogOut, Moon, Sun } from 'lucide-react';
 import { NavLink, Outlet, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
@@ -11,6 +11,7 @@ const NAV = {
   FREELANCER: [
     { to: '/freelancer', label: 'Dashboard', Icon: LayoutDashboard, end: true },
     { to: '/freelancer/invoices', label: 'Invoices', Icon: FileText },
+    { to: '/freelancer/quotes', label: 'Quotes', Icon: FileCheck },
     { to: '/freelancer/clients', label: 'Clients', Icon: Users },
     { to: '/freelancer/payments', label: 'Payments', Icon: Wallet },
     { to: '/freelancer/expenses', label: 'Expenses', Icon: Receipt },

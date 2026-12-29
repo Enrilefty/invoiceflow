@@ -83,8 +83,13 @@ async function settle(order, payment) {
   const invoice = await Invoice.findById(order.invoice);
   if (!invoice || !merchant(invoice) || order.key !== process.env.RAZORPAY_KEY_ID) fail(403, 'Merchant mismatch');
   await applyPayment({ invoiceId: invoice.id, freelancer: invoice.freelancer, method: 'RAZORPAY',
-    amount: order.amount, reference: payment.id, idempotencyKey: 'gateway:' + payment.id });
-  await Order.updateOne({ _id: order.id }, { settled: true });
+    amount: order.amount, reference: payment.id, idempotencyKey: 'gateway:' + payment.id }, {
+    finalize: async session => {
+      const result = await Order.updateOne({ _id: order.id, invoice: invoice._id,
+        amount: order.amount, key: order.key }, { $set: { settled: true } }, { session });
+      if (result.matchedCount !== 1) fail(409, 'Checkout order requires reconciliation');
+    },
+  });
 }
 
 export async function confirmCheckout(req, res, next) {

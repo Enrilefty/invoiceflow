@@ -6,11 +6,11 @@ import { Counter } from '../models/counter.model.js';
 import { toPaise } from '../utils/money.js';
 import { validateInvoiceValues, validateTotals, validationError } from '../utils/validation.js';
 
-export const getNextInvoiceNumber = async (freelancerId) => {
+export const getNextInvoiceNumber = async (freelancerId, session = null) => {
   const counter = await Counter.findOneAndUpdate(
     { freelancer: freelancerId },
     { $inc: { seq: 1 } },
-    { new: true, upsert: true }
+    { new: true, upsert: true, session }
   );
   const paddedSeq = String(counter.seq).padStart(4, '0');
   return `INV-${paddedSeq}`;
@@ -50,13 +50,13 @@ export const calculateTotals = (items, taxRate = 0, discountRate = 0) => {
   return totals;
 };
 
-export const createDraftInvoice = async (freelancerId, data) => {
+export const createDraftInvoice = async (freelancerId, data, { sourceQuote, seller, session = null } = {}) => {
   const { clientId, items, taxRate = 0, dueDate, notes, currency = 'INR' } = data;
 
   validateInvoiceValues({ items, taxRate, dueDate });
   if (typeof clientId !== 'string' || !/^[a-f\d]{24}$/i.test(clientId)) throw validationError('Invalid client ID');
   // Verify client belongs to freelancer
-  const client = await Client.findOne({ _id: clientId, freelancer: freelancerId });
+  const client = await Client.findOne({ _id: clientId, freelancer: freelancerId }).session(session);
   if (!client) {
     throw new Error('Client not found');
   }
@@ -67,11 +67,13 @@ export const createDraftInvoice = async (freelancerId, data) => {
 
   const { discountRate = 0 } = data;
   const totals = calculateTotals(items, taxRate, discountRate);
-  const number = await getNextInvoiceNumber(freelancerId);
+  const number = await getNextInvoiceNumber(freelancerId, session);
 
-  const business = await Business.findOne({ owner: freelancerId });
+  const business = await Business.findOne({ owner: freelancerId }).session(session);
   const invoice = new Invoice({
-    seller: business ? { name: business.name, address: business.address, phone: business.phone } : undefined,
+    // The source ID is always supplied by the trusted quote conversion service, never by the request body.
+    ...(sourceQuote ? { _id: sourceQuote, sourceQuote } : {}),
+    seller: seller ?? (business ? { name: business.name, address: business.address, phone: business.phone } : undefined),
     freelancer: freelancerId,
     client: clientId,
     number,
@@ -86,6 +88,6 @@ export const createDraftInvoice = async (freelancerId, data) => {
     status: 'DRAFT',
   });
 
-  await invoice.save();
+  await invoice.save({ session });
   return invoice;
 };

@@ -12,6 +12,7 @@ import { RegisterPage } from './pages/Register';
 import { lazy, Suspense } from 'react';
 import { ClientsPage } from './pages/freelancer/Clients';
 import { InvoicesPage } from './pages/freelancer/Invoices';
+import { QuotesPage, QuoteDetailPage } from './pages/freelancer/Quotes';
 import { InvoiceFormPage } from './pages/freelancer/InvoiceForm';
 import { InvoiceDetailPage } from './pages/freelancer/InvoiceDetail';
 import { ClientStatementPage } from './pages/freelancer/ClientStatement';
@@ -52,6 +53,9 @@ function App() {
             <Route path="/freelancer/clients/:id" element={<Collections />} />
             <Route path="/freelancer/clients" element={<ClientsPage />} />
             <Route path="/freelancer/clients/:id/statement" element={<ClientStatementPage />} />
+            <Route path="/freelancer/quotes" element={<QuotesPage />} />
+            <Route path="/freelancer/quotes/new" element={<InvoiceFormPage quotation />} />
+            <Route path="/freelancer/quotes/:id" element={<QuoteDetailPage />} />
             <Route path="/freelancer/invoices" element={<InvoicesPage />} />
             <Route path="/freelancer/invoices/new" element={<InvoiceFormPage />} />
             <Route path="/freelancer/invoices/:id" element={<InvoiceDetailPage />} />

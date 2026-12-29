@@ -10,6 +10,11 @@ const router = express.Router();
 router.use(authMiddleware, workspace('expenses'), requireRole('FREELANCER'));
 const scope = req => ({ freelancer: req.user._id, currency: req.currency });
 const formats = { 'application/pdf': '255044462d', 'image/png': '89504e470d0a1a0a', 'image/jpeg': 'ffd8ff' };
+const maxReceiptBytes = 3 * 1024 * 1024;
+function validReceipt(mime, bytes) {
+  return typeof mime === 'string' && Object.hasOwn(formats, mime) && Buffer.isBuffer(bytes) &&
+    bytes.length <= maxReceiptBytes && bytes.subarray(0, 8).toString('hex').startsWith(formats[mime]);
+}
 
 function updateExpense(expense, input) {
   const { date, amount, vendor, category, notes, attachment } = input;
@@ -23,10 +28,15 @@ function updateExpense(expense, input) {
     expense.receipt = undefined;
     expense.mime = undefined;
   } else if (attachment !== undefined) {
+    if (typeof attachment !== 'object' || Array.isArray(attachment)) throw validationError('Use a PDF, JPEG or PNG');
     const { mime, base64 } = attachment;
-    if (!Object.hasOwn(formats, mime) || typeof base64 !== 'string') throw validationError('Use a PDF, JPEG or PNG');
+    // Node's decoder silently ignores illegal characters. Require canonical base64
+    // and bound encoded size before allocating a buffer.
+    if (typeof mime !== 'string' || !Object.hasOwn(formats, mime) || typeof base64 !== 'string' ||
+        base64.length > 4 * Math.ceil(maxReceiptBytes / 3) || base64.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) throw validationError('Use a PDF, JPEG or PNG up to 3 MB');
     const bytes = Buffer.from(base64, 'base64');
-    if (bytes.length > 3 * 1024 * 1024 || !bytes.subarray(0, 8).toString('hex').startsWith(formats[mime])) {
+    if (!validReceipt(mime, bytes) || bytes.toString('base64') !== base64) {
       throw validationError('Invalid receipt or larger than 3 MB');
     }
     expense.receipt = bytes;
@@ -41,8 +51,9 @@ router.get('/expenses', wrap(async (req, res) => {
 }));
 router.get('/expenses/:id/receipt', wrap(async (req, res) => {
   const expense = await Expense.findOne({ ...scope(req), _id: req.params.id }).select('+receipt');
-  if (!expense?.receipt) return res.sendStatus(404);
-  res.set('Cache-Control', 'private, no-store').attachment('Receipt-' + expense.id + '.' + expense.mime.split('/')[1])
+  if (!expense?.receipt || !validReceipt(expense.mime, expense.receipt)) return res.sendStatus(404);
+  res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' })
+    .attachment('Receipt-' + expense.id + '.' + expense.mime.split('/')[1])
     .type(expense.mime).send(expense.receipt);
 }));
 router.post('/expenses', wrap(async (req, res) => {

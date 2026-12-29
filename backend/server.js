@@ -7,13 +7,18 @@ dotenv.config();
 const { default: mongoose } = await import('mongoose');
 const { default: app } = await import('./src/app.js');
 
+const { ensureFinancialWritesReady, financialWriteMode } = await import('./src/utils/financial-write.js');
 const { runSchedules } = await import("./src/services/recurrence.js");
 const { runReminders } = await import('./src/services/reminders.js');
 const PORT = process.env.PORT || 3000;
 
 // Connect to DB first, then listen
 mongoose.connect(process.env.MONGO_URI)
-  .then(() => {
+  .then(async () => {
+    await ensureFinancialWritesReady();
+    if (financialWriteMode() === 'standalone') {
+      console.warn('Standalone financial writes: local single-instance development only; no cross-process atomicity.');
+    }
     console.log('Connected to MongoDB');
     const tick = () => runSchedules().catch(console.error);
     const remind = () => runReminders().catch(console.error);

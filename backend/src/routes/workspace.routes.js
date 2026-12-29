@@ -1,3 +1,4 @@
+import { safeAuditPath } from '../utils/audit-path.js';
 import express from 'express';
 import { authMiddleware } from '../middleware/auth.middleware.js';
 import { workspace } from '../middleware/workspace.js';
@@ -103,7 +104,7 @@ router.get('/notifications', wrap(async (req,res) => {
   const events = [];
   if (owner.role === 'ADMIN') {
     const logs = await Audit.find({ status: { $gte: 400 } }).sort({ at: -1 }).limit(25);
-    for (const l of logs) events.push({ id: l.id, label: l.method + ' ' + l.path + ' · ' + l.status, date: l.at, to: '/admin/audit' });
+    for (const l of logs) events.push({ id: l.id, label: l.method + ' ' + safeAuditPath(l.path) + ' · ' + l.status, date: l.at, to: '/admin/audit' });
   } else {
     const scope = await invoiceScope(owner);
     const path = owner.role === 'CLIENT' ? '/client/invoices/' : '/freelancer/invoices/';
@@ -132,6 +133,6 @@ router.get('/audit', wrap(async (req,res) => {
     User.countDocuments({ status: 'ACTIVE' }), Audit.countDocuments({ status: { $gte: 400 }, at: { $gte: new Date(Date.now()-86400000) } }),
     Audit.countDocuments({ at: { $gte: new Date(Date.now()-86400000) } }),
   ]);
-  res.json({ events, active, failed, recent });
+  res.json({ events: events.map(event => ({ ...event.toObject(), path: safeAuditPath(event.path) })), active, failed, recent });
 }));
 export default router;

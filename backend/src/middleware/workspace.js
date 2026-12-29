@@ -1,3 +1,4 @@
+import { safeAuditPath } from '../utils/audit-path.js';
 import { Membership, Audit } from '../models/workspace.model.js';
 import { User } from '../models/user.model.js';
 
@@ -25,8 +26,11 @@ export const workspace = area => async (req, res, next) => {
 export function audit(req, res) {
   if (['GET', 'HEAD'].includes(req.method) || req.originalUrl.startsWith('/api/workspace/draft')) return;
   res.once('finish', () => {
+    // Express may unwind the mounted router before error middleware finishes.
+    // Even the fallback can emit only an allowlisted route shape.
+    const route = safeAuditPath(typeof req.route?.path === 'string' ? req.baseUrl + req.route.path : '');
     Audit.create({ actor: req.actor._id, owner: req.user._id, method: req.method,
-      path: req.originalUrl.split('?')[0].slice(0, 180), status: res.statusCode })
-      .catch(err => console.error('Audit write failed:', err.message));
+      path: route === '/api/[unmatched]' ? safeAuditPath(req.originalUrl) : route, status: res.statusCode })
+      .catch(() => console.error('Audit write failed'));
   });
 }

@@ -5,7 +5,7 @@ import { Receipt } from '../../components/InvoiceActivity';
 import { StatusBadge } from '../../components/Modal';
 import { formatDate, formatMoney, statusLabel } from '../../utils/formatters';
 
-export function Collections() {
+export function Collections({ readOnlyDemo = false } = {}) {
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -40,7 +40,7 @@ export function Collections() {
     </div>
     {client && <section className="card contact-line">
       <strong>{client.company || 'Client details'}</strong>
-      <a href={'mailto:' + client.email}>{client.email}</a>
+      {readOnlyDemo ? <span>{client.email}</span> : <a href={'mailto:' + client.email}>{client.email}</a>}
       <span>{client.phone}</span><span>{client.address}</span>
       <span className="muted">{client.archived ? 'Archived' : client.user ? 'Portal enabled' : 'No portal login'}</span>
     </section>}
@@ -64,7 +64,7 @@ export function Collections() {
           <option value="ALL">All payments</option><option value="COMPLETED">Completed</option><option value="REVERSED">Reversed</option>
         </select></div>
       {!rows.length ? <p className="empty">{payments.length ? 'No matching payments.' : 'No payments recorded yet.'}</p> :
-        <table><thead><tr><th>Invoice</th><th>Paid on</th><th>Method</th><th>Amount</th><th>Receipt</th></tr></thead>
+        <table><thead><tr><th>Invoice</th><th>Paid on</th><th>Method</th><th>Amount</th>{!readOnlyDemo && <th>Receipt</th>}</tr></thead>
           <tbody>{rows.map(p => {
             const inv = lookup.get(p.invoice);
             return <tr key={p._id}>
@@ -73,7 +73,7 @@ export function Collections() {
               <td data-label="Paid on">{formatDate(p.paidOn)}</td>
               <td data-label="Method">{statusLabel(p.method)}<small>{p.reference}</small></td>
               <td data-label="Amount">{formatMoney(p.amount, inv.currency)}</td>
-              <td data-label="Receipt">{p.status === 'REVERSED' ? <span className="badge VOID">Reversed</span> : <Receipt payment={p}/>}</td>
+              {!readOnlyDemo && <td data-label="Receipt">{p.status === 'REVERSED' ? <span className="badge VOID">Reversed</span> : <Receipt payment={p}/>}</td>}
             </tr>;
           })}</tbody></table>}
     </section>

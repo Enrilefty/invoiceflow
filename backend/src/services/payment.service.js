@@ -1,67 +1,72 @@
 import { sendPaymentReceiptEmail } from './email.service.js';
-import { Invoice } from '../models/invoice.model.js';
 import { Payment } from '../models/payment.model.js';
 import { Client } from '../models/client.model.js';
-import { withLock } from '../utils/lock.js';
-import { getInvoiceBalance, postPayment } from '../services/ledger.service.js';
+import { financialError, invoiceForWrite, withFinancialWrite } from '../utils/financial-write.js';
+import { assertReconciled, getInvoiceBalance, postPayment } from './ledger.service.js';
 
-export async function applyPayment({ freelancer, invoiceId, amount, method, reference, paidOn, idempotencyKey }) {
-  return withLock('invoice-' + String(invoiceId).toLowerCase(), async () => {
-    const invoice = await Invoice.findOne({ _id: invoiceId, freelancer: freelancer });
-    if (!invoice) throw Object.assign(new Error('Invoice not found'), { status: 404 });
+export async function applyPayment({ freelancer, invoiceId, amount, method, reference, paidOn, idempotencyKey },
+                                   { finalize } = {}) {
+  if (!Number.isSafeInteger(amount) || amount <= 0) throw financialError(400, 'Payment amount must be a positive integer in minor units');
+  if (typeof idempotencyKey !== 'string' || !idempotencyKey.trim() || idempotencyKey.length > 128) {
+    throw financialError(400, 'Valid idempotency key is required');
+  }
+  const apply = () => withFinancialWrite(invoiceId, async session => {
+    const invoice = await invoiceForWrite({ _id: invoiceId, freelancer }, session);
+    if (!invoice) throw financialError(404, 'Invoice not found');
+    await assertReconciled(invoice, session);
 
-    // Idempotency is only meaningful inside the authorized invoice and account.
-    const existing = await Payment.findOne({ idempotencyKey });
+    const existing = await Payment.findOne({ idempotencyKey }).session(session);
     if (existing) {
       if (!existing.invoice.equals(invoice._id) || !existing.recordedBy.equals(freelancer)) {
-        throw Object.assign(new Error('Idempotency key already in use'), { status: 409 });
+        throw financialError(409, 'Idempotency key already in use');
       }
-      return ({ message: 'Payment already recorded', payment: existing });
+      if (finalize) {
+        // Settlement is part of the same transaction, including an idempotent
+        // retry. A gateway event must still match the prior recorded payment.
+        if (existing.amount !== amount || existing.method !== method || existing.reference !== reference) {
+          throw financialError(409, 'Gateway payment conflicts with prior financial records');
+        }
+        await finalize(session);
+      }
+      return { response: { message: 'Payment already recorded', payment: existing } };
     }
     if (!['SENT', 'PARTIALLY_PAID'].includes(invoice.status)) {
-      throw Object.assign(new Error('Cannot record payment on ' + invoice.status + ' invoice'), { status: 400 });
+      throw financialError(400, 'Cannot record payment on ' + invoice.status + ' invoice');
     }
+    const client = await Client.findOne({ _id: invoice.client, freelancer }).session(session);
+    if (!client) throw financialError(404, 'Client not found');
 
-    const client = await Client.findOne({ _id: invoice.client, freelancer: freelancer });
-    if (!client) throw Object.assign(new Error('Client not found'), { status: 404 });
-
-    const remainingBalance = await getInvoiceBalance(invoice._id);
-    if (amount > remainingBalance) {
-      throw Object.assign(new Error('Payment amount exceeds remaining balance'), { status: 400 });
+    if (amount > await getInvoiceBalance(invoice._id, session)) {
+      throw financialError(400, 'Payment amount exceeds remaining balance');
     }
-
-    let payment;
-    try {
-      payment = await Payment.create({
-        invoice: invoice._id,
-        recordedBy: freelancer,
-        amount, method, reference, paidOn: paidOn || new Date(), idempotencyKey,
-      });
-    } catch (error) {
-      if (error.code === 11000) {
-        const retry = await Payment.findOne({ idempotencyKey, invoice: invoice._id, recordedBy: freelancer });
-        if (retry) return ({ message: 'Payment already recorded', payment: retry });
-        throw Object.assign(new Error('Idempotency key already in use'), { status: 409 });
-      }
-      throw error;
-    }
-    await postPayment({
-      freelancer: freelancer,
-      client: client._id,
-      invoice: invoice._id,
-      payment: payment._id,
-      amount,
-      memo: 'Payment of ' + amount + ' paise via ' + method,
-    });
-    const balance = await getInvoiceBalance(invoice._id);
+    const payment = await new Payment({ invoice: invoice._id, recordedBy: freelancer,
+      amount, method, reference, paidOn: paidOn || new Date(), idempotencyKey }).save({ session });
+    await postPayment({ freelancer, client: client._id, invoice: invoice._id,
+      payment: payment._id, amount, memo: 'Payment of ' + amount + ' minor units via ' + method }, session);
+    const balance = await getInvoiceBalance(invoice._id, session);
     invoice.status = balance === 0 ? 'PAID' : 'PARTIALLY_PAID';
-    await invoice.save();
-
-    // Only new payments reach this point. SMTP must not hold the invoice lock.
-    if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-      void sendPaymentReceiptEmail(payment, invoice, client, balance)
-        .catch(() => console.error('[email] Could not prepare payment receipt'));
-    }
-    return ({ message: 'Payment recorded successfully', payment, remainingBalance: balance, invoiceStatus: invoice.status });
+    await invoice.save({ session });
+    await assertReconciled(invoice, session);
+    if (finalize) await finalize(session);
+    return { response: { message: 'Payment recorded successfully', payment, remainingBalance: balance,
+      invoiceStatus: invoice.status }, delivery: { payment, invoice, client, balance } };
   });
+
+  let outcome;
+  try {
+    outcome = await apply();
+  } catch (error) {
+    // A globally unique idempotency key can be contested by different invoices.
+    // Duplicate-key errors abort their transaction; re-check in a fresh unit
+    // rather than trying to continue an already aborted session.
+    if (error.code !== 11000) throw error;
+    outcome = await apply();
+  }
+  // This callback has committed; no email is sent by a transaction retry.
+  if (outcome.delivery && process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+    const { payment, invoice, client, balance } = outcome.delivery;
+    void sendPaymentReceiptEmail(payment, invoice, client, balance)
+      .catch(() => console.error('[email] Could not prepare payment receipt'));
+  }
+  return outcome.response;
 }
