@@ -1,0 +1,28 @@
+# Changelog
+
+Selected user-facing changes in the default branch. These entries describe merged work, not published releases.
+
+## Unreleased
+
+### Added
+
+- Contributor issue and pull request templates, conduct and security policies, native quick start and local Docker Compose development guidance, plus a proposed roadmap.
+- CI for frontend, backend and dependency review, and Dependabot update configuration.
+
+- Invoice and collections workspace features: invoice search and filters, recurring drafts, exports, paid-payment receipts, expenses and reports, workspace grants, and admin activity views ([#15](https://github.com/StillnWater/invoiceflow/pull/15)).
+- Best-effort email receipts for newly recorded payments when email is configured. Duplicate confirmations do not send a second receipt ([#16](https://github.com/StillnWater/invoiceflow/pull/16)).
+- README screenshots of the freelancer dashboard, invoice management and client portal using synthetic demo records ([source commit](https://github.com/StillnWater/invoiceflow/commit/474a32badd5ef33ae5bc16c35b2af965e005b729)).
+
+### Fixed
+
+- Keep totals aligned for fractional quantities in the freelancer and client invoice views ([#5](https://github.com/StillnWater/invoiceflow/pull/5)) and in invoice PDFs ([#12](https://github.com/StillnWater/invoiceflow/pull/12)).
+- Paginate client invoices and include payments for the authorized invoices on the current page ([#7](https://github.com/StillnWater/invoiceflow/pull/7)).
+- Include the full selected end date in client statements and keep totals and running balances consistent across pages ([#8](https://github.com/StillnWater/invoiceflow/pull/8), [#13](https://github.com/StillnWater/invoiceflow/pull/13)).
+- Keep keyboard focus in client and payment dialogs and restore it on close ([#9](https://github.com/StillnWater/invoiceflow/pull/9)).
+- Keep the displayed freelancer invoice list aligned with the active filter and request ([#14](https://github.com/StillnWater/invoiceflow/pull/14)).
+
+### Compatibility notes
+
+- Use Node.js 22.12 or newer and a local MongoDB server for development. See [Quick start](README.md#quick-start).
+- Upgrading does not rewrite preexisting ledger entries. Reconcile data created before the reversal fixes separately before relying on historical balances.
+- Email and payment integrations remain optional. Check the [configuration and reconciliation notes](README.md#optional-configuration) before using those integrations outside the local demo.
