@@ -11,7 +11,15 @@ export const errorMiddleware = (err, req, res, next) => {
 
   // Mongoose validation error
   if (err.name === 'ValidationError') {
-    const messages = Object.values(err.errors).map(e => e.message);
+    const messages = Object.values(err.errors).map(e => {
+      // Cast and enum diagnostics include the original submitted value. Keep the
+      // field label useful without reflecting private input or stored data.
+      if (e.name === 'CastError' || e.kind === 'enum') {
+        const field = typeof e.path === 'string' && /^[a-zA-Z0-9_.]+$/.test(e.path) ? e.path : 'field';
+        return 'Invalid value for ' + field;
+      }
+      return e.message;
+    });
     return res.status(400).json({ message: 'Validation error', errors: messages });
   }
 

@@ -5,6 +5,13 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const { default: mongoose } = await import('mongoose');
+// Disable automatic schema mutations before importing any models. Operators
+// must explicitly prepare/verify a transactional database before startup.
+const transactionRequested = process.env.FINANCIAL_WRITE_MODE === 'transactional';
+if (transactionRequested) {
+  mongoose.set('autoIndex', false);
+  mongoose.set('autoCreate', false);
+}
 const { default: app } = await import('./src/app.js');
 
 const { ensureFinancialWritesReady, financialWriteMode } = await import('./src/utils/financial-write.js');
@@ -12,11 +19,12 @@ const { runSchedules } = await import("./src/services/recurrence.js");
 const { runReminders } = await import('./src/services/reminders.js');
 const PORT = process.env.PORT || 3000;
 
-// Connect to DB first, then listen
-mongoose.connect(process.env.MONGO_URI)
+// Validate mode before connecting. Transactional startup only reads schema metadata.
+const mode = financialWriteMode();
+mongoose.connect(process.env.MONGO_URI, mode === 'transactional' ? { autoIndex: false, autoCreate: false } : {})
   .then(async () => {
     await ensureFinancialWritesReady();
-    if (financialWriteMode() === 'standalone') {
+    if (mode === 'standalone') {
       console.warn('Standalone financial writes: local single-instance development only; no cross-process atomicity.');
     }
     console.log('Connected to MongoDB');
@@ -31,6 +39,10 @@ mongoose.connect(process.env.MONGO_URI)
     });
   })
   .catch((err) => {
-    console.error('MongoDB connection error:', err);
+    // Driver errors may include connection details. Only deliberate, static
+    // configuration errors are suitable for startup logs.
+    console.error('MongoDB startup failed:', err?.status === 503 && typeof err.message === 'string' &&
+      /^(Transactional financial writes require a MongoDB replica set|Financial database is unavailable|Required (?:unique )?[A-Za-z]+ (collection|index))/.test(err.message)
+      ? err.message : 'Unable to connect or verify database configuration.');
     process.exit(1);
   });

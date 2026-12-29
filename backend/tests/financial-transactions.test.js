@@ -2,7 +2,7 @@ import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { createHmac } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
@@ -84,7 +84,7 @@ describe('Replica-set financial durability across app processes', { skip: !uri &
 
   before(async () => {
     assert.ok(uri);
-    const connection = await mongoose.connect(uri, { appName: 'invoiceflow-finance-test-parent', monitorCommands: true });
+    const connection = await mongoose.connect(uri, { appName: 'invoiceflow-finance-test-parent', monitorCommands: true, autoIndex: false, autoCreate: false });
     const hello = await connection.connection.db.admin().command({ hello: 1 });
     assert.ok(hello.setName, 'Test database must be a replica set before dropping the disposable database');
     await mongoose.connection.dropDatabase();
@@ -98,16 +98,18 @@ describe('Replica-set financial durability across app processes', { skip: !uri &
     ({ LedgerEntry } = await import('../src/models/ledger.model.js'));
     ({ Counter } = await import('../src/models/counter.model.js'));
     ({ reconcileInvoice } = await import('../src/utils/reconciliation.js'));
-    // Explicitly recreate indexes in the synthetic DB; production startup merely
-    // validates its existing required schema indexes, never repairs existing data.
-    await Promise.all([User, Client, Invoice, Payment, LedgerEntry, Counter].map(model => model.init()));
+    ({ default: app } = await import('../src/app.js'));
+    Order = mongoose.model('CheckoutOrder');
+    // Explicit synthetic schema initialization. The workers (and the real
+    // production entry point) run without automatic creation or indexing.
+    for (const model of Object.values(mongoose.models)) {
+      await model.createCollection();
+      await model.createIndexes();
+    }
     owner = await User.create({ name: 'Synthetic Owner', email: 'owner@example.test', passwordHash: 'test', role: 'FREELANCER' });
     otherOwner = await User.create({ name: 'Synthetic Other', email: 'other@example.test', passwordHash: 'test', role: 'FREELANCER' });
     client = await Client.create({ freelancer: owner.id, name: 'Synthetic Client', email: 'client@example.test' });
     process.env.PAYMENT_FREELANCER_ID = owner.id;
-    ({ default: app } = await import('../src/app.js'));
-    Order = mongoose.model('CheckoutOrder');
-    await Order.init();
     first = await startWorker(); second = await startWorker();
   });
   after(async () => {
@@ -310,6 +312,63 @@ describe('Replica-set financial durability across app processes', { skip: !uri &
     const after = await state(invoice);
     assert.deepEqual(after.issues, before.issues);
     assert.equal(after.payments.length, 1); assert.equal(after.entries.length, 1);
+  });
+
+  it('requires explicit empty-replica schema preparation and never silently adds a missing index', async () => {
+    const name = 'invoiceflow_schema_test_' + randomBytes(5).toString('hex');
+    const targetUri = uri.replace('/invoiceflow_finance_transaction_test', '/' + name);
+    const db = mongoose.connection.getClient().db(name);
+    const common = workerEnv({ MONGO_URI: targetUri, NODE_ENV: 'production', PORT: '37105', INVOICEFLOW_SCHEMA_INIT_URI: targetUri });
+    const server = new URL('../server.js', import.meta.url).pathname;
+    const initializer = new URL('../scripts/init-transaction-schema.js', import.meta.url).pathname;
+    const run = async (script, args = []) => {
+      const child = spawn(process.execPath, [script, ...args], { env: common, stdio: ['ignore', 'pipe', 'pipe'] });
+      let output = '';
+      child.stdout.on('data', value => { output += value.toString(); });
+      child.stderr.on('data', value => { output += value.toString(); });
+      const timer = setTimeout(() => child.kill('SIGTERM'), 12000);
+      const [code] = await once(child, 'exit'); clearTimeout(timer);
+      return { code, output };
+    };
+    const names = async () => (await db.listCollections({}, { nameOnly: true }).toArray()).map(c => c.name).sort();
+    try {
+      assert.deepEqual(await names(), []);
+      const unprepared = await run(server);
+      assert.equal(unprepared.code, 1, unprepared.output);
+      assert.match(unprepared.output, /collection is missing/);
+      assert.deepEqual(await names(), [], 'server startup must not create empty collections or indexes');
+      const mismatched = await run(initializer, ['--database', name + '_wrong', '--apply']);
+      assert.equal(mismatched.code, 1); assert.match(mismatched.output, /URI database must exactly match/);
+      assert.deepEqual(await names(), []);
+      const prepared = await run(initializer, ['--database', name, '--apply']);
+      assert.equal(prepared.code, 0, prepared.output); assert.match(prepared.output, /schema initialized and verified/);
+      const preparedNames = await names();
+      assert.ok(preparedNames.includes('payments') && preparedNames.includes('users') && preparedNames.includes('quotes'));
+      const indexes = await db.collection('payments').indexes();
+      const paymentKey = indexes.find(index => index.key.idempotencyKey === 1 && index.unique);
+      assert.ok(paymentKey?.sparse);
+      // A separate process connects with both auto options disabled and starts
+      // the actual app only after successfully reading the prepared schema.
+      const readiness = fork(new URL('./fixtures/financial-server.mjs', import.meta.url), [], {
+        env: workerEnv({ MONGO_URI: targetUri }), stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      });
+      children.push(readiness);
+      let readinessTimer;
+      const result = await Promise.race([once(readiness, 'message').then(([value]) => value),
+        once(readiness, 'exit').then(([code]) => { throw new Error('Prepared database failed startup: ' + code); }),
+        new Promise((_, reject) => { readinessTimer = setTimeout(() => reject(new Error('Prepared database startup timeout')), 10000); })]).finally(() => clearTimeout(readinessTimer));
+      assert.equal((await fetch(`http://127.0.0.1:${result.port}/health`)).status, 200);
+      const closed = once(readiness, 'exit'); readiness.send({ close: true }); await closed;
+      // Remove only the required index in this generated disposable test DB.
+      await db.collection('payments').dropIndex(paymentKey.name);
+      const incomplete = await run(server);
+      assert.equal(incomplete.code, 1, incomplete.output); assert.match(incomplete.output, /Required unique Payment index is missing or incompatible/);
+      const nonempty = await run(initializer, ['--database', name, '--apply']);
+      assert.equal(nonempty.code, 1, nonempty.output); assert.match(nonempty.output, /target already contains collections/);
+      assert.deepEqual(await names(), preparedNames);
+      assert.equal((await db.collection('payments').indexes()).some(index => index.name === paymentKey.name), false,
+        'neither startup nor empty-only initializer may recreate a missing index in an existing database');
+    } finally { await db.dropDatabase(); }
   });
 
   it('refuses to start transactional mode on a standalone MongoDB', { skip: !standaloneUri }, async () => {

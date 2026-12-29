@@ -10,6 +10,7 @@ Selected user-facing changes in the default branch. These entries describe merge
 - Immutable quotations with branded PDF downloads and idempotent conversion into editable invoice drafts; improved multipage PDF layouts.
 - Standalone read-only sample workspace built from the real frontend with fictional records and no application backend.
 - Receipt validation and audit route redaction, plus non-sensitive server errors.
+- Audit follow-up: reject malformed JPEG artwork and sub-minor-unit prices, validate BSON reference types during recovery, refuse stale counters and missing required indexes without auto-repair, and make quote claim rollback atomic in transactional mode.
 
 - Contributor issue and pull request templates, conduct and security policies, native quick start and local Docker Compose development guidance, plus a proposed roadmap.
 - CI for frontend, backend and dependency review, and Dependabot update configuration.

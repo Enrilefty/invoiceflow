@@ -28,8 +28,8 @@ export function InvoiceViewPage() {
       a.download = `${data.invoice.number}.pdf`;
       a.click();
       URL.revokeObjectURL(url);
-    } catch {
-      setToast('PDF download failed');
+    } catch (err) {
+      setToast(err.response?.status === 422 ? 'PDF unavailable: stored branding is invalid. Contact the freelancer.' : 'PDF download failed');
       setTimeout(() => setToast(''), 3000);
     }
   };

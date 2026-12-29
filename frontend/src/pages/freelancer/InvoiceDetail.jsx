@@ -88,7 +88,7 @@ export function InvoiceDetailPage({ readOnlyDemo = false } = {}) {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      showToast('PDF download failed');
+      showToast(err.response?.status === 422 ? 'PDF unavailable: stored branding is invalid. Replace or remove it from an editable draft.' : 'PDF download failed');
     }
   };
 

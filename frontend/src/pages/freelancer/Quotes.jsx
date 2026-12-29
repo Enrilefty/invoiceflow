@@ -87,7 +87,7 @@ export function QuoteDetailPage() {
       link.download = quote.number + '.pdf';
       link.click();
       URL.revokeObjectURL(url);
-    } catch { setError('PDF download failed'); }
+    } catch (err) { setError(err.response?.status === 422 ? 'PDF unavailable: stored branding is invalid. Create a new quotation with valid artwork.' : 'PDF download failed'); }
   }
   async function convert(event) {
     event.preventDefault();

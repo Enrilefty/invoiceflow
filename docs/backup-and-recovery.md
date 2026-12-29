@@ -135,7 +135,7 @@ node scripts/recovery.js reconcile --database invoiceflow_restore_rehearsal001 -
 unset INVOICEFLOW_RECOVERY_URI
 ```
 
-The tool checks invoice/client ownership and invoice-local charge, payment and
+The tool checks BSON ObjectId types for core record identities and references before matching ownership. A 24-character string is not a valid ObjectId reference, even if its text matches. It checks invoice/client ownership and invoice-local charge, payment and
 reversal relationships, payment scope and exact integer minor-unit amounts,
 duplicate/missing entries, invoice statuses and balances, plus orphan payments
 and ledger entries. It never mixes currencies; invoice balances are checked

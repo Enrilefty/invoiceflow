@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile, chmod, symlink, link, unlink, rename, rm, readdir, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import mongoose from 'mongoose';
 
 // Explicitly opt in to a disposable, local-only MongoDB instance. Never use
@@ -22,7 +22,8 @@ test('recovery CLI: real Mongo tools, private backup, new-database restore, fail
   const occupied = 'invoiceflow_restore_occupied_' + suffix;
   const toolFailed = 'invoiceflow_restore_failed_' + suffix;
   const mismatch = 'invoiceflow_restore_mismatch_' + suffix;
-  const dbNames = [source,target,occupied,toolFailed,mismatch];
+  const typedMismatch = 'invoiceflow_restore_typed_' + suffix;
+  const dbNames = [source,target,occupied,toolFailed,mismatch,typedMismatch];
   const uri = db => 'mongodb://127.0.0.1:' + match[1] + '/' + db;
   const client = new mongoose.mongo.MongoClient(uri(source), { serverSelectionTimeoutMS: 5000 });
   const root = await mkdtemp(join(tmpdir(), 'invoiceflow-recovery-test-'));
@@ -179,6 +180,63 @@ test('recovery CLI: real Mongo tools, private backup, new-database restore, fail
       assert.deepEqual(await client.db(toolFailed).listCollections().toArray(), []);
     } finally { process.env.PATH = oldPath; }
     assert.equal((await readdir(root)).some(name => name.startsWith('invoiceflow-recovery-') || name.startsWith('invoiceflow-restore-')), false);
+
+    // Visually identical strings and ObjectIds are different MongoDB values:
+    // a scoped query cannot see the invalid string reference.
+    await db.collection('clients').updateOne({ _id:buyer }, { $set:{ freelancer:owner.toString() } });
+    assert.equal(await db.collection('clients').countDocuments({ freelancer:owner }),0);
+    const typeError = command(['reconcile','--database',source,'--quiescent'],source,false);
+    assert.match(typeError, /client_reference_type/);
+    assert.doesNotMatch(typeError, new RegExp(owner.toString()));
+    command(backup(join(root,'invalid-reference')),source,false);
+
+    // Cover every raw core identity/reference group, including optional fields.
+    await db.collection('users').insertOne({ _id:owner.toString() });
+    await db.collection('clients').updateOne({ _id:buyer }, { $set:{ user:owner.toString() } });
+    await db.collection('invoices').updateOne({ _id:invoice }, { $set:{ client:buyer.toString(), sourceQuote:invoice.toString() } });
+    await db.collection('payments').updateOne({ _id:payment }, { $set:{ recordedBy:owner.toString() } });
+    await db.collection('ledgerentries').updateOne({ _id:reversal }, { $set:{ reverses:charge.toString() } });
+    const allTypes = command(['reconcile','--database',source,'--quiescent'],source,false);
+    for (const category of ['user_reference_type','client_reference_type','invoice_reference_type','payment_reference_type','ledger_reference_type']) {
+      assert.ok(allTypes.includes(category), category);
+    }
+
+    // An independently produced native archive can contain corrupt references.
+    // Even if its checksum is correct, a restore rehearsal cannot certify it.
+    const badArchivePath = join(root,'invalid-types.archive.gz');
+    const native = spawnSync('mongodump',['--uri=' + uri(source),'--db=' + source,'--archive=' + badArchivePath,'--gzip'], {
+      env:process.env, encoding:'utf8', timeout:30000,
+    });
+    assert.equal(native.status,0,'native synthetic archive creation failed');
+    const badArchive = await readFile(badArchivePath);
+    const forgedTypes = structuredClone(manifest);
+    forgedTypes.archive = { bytes:badArchive.length, sha256:createHash('sha256').update(badArchive).digest('hex') };
+    await writeFile(archivePath,badArchive);
+    await writeFile(manifestPath,JSON.stringify(forgedTypes));
+    command(verify(folder)); // Offline verification only checks shape and hashes.
+    const badRestore = command(restore(typedMismatch),typedMismatch,false);
+    assert.match(badRestore,/client_reference_type/);
+    assert.match(badRestore,/Restored data or indexes differ/);
+    assert.match(command(['reconcile','--database',typedMismatch,'--quiescent'],typedMismatch,false),/client_reference_type/);
+    await writeFile(archivePath,archive);
+    await writeFile(manifestPath,JSON.stringify(manifest));
+
+    // Restore the disposable source, then check null/missing optional refs and
+    // explicitly allowed invoice-less legacy ledger entries.
+    await db.collection('users').deleteOne({ _id:owner.toString() });
+    await db.collection('clients').updateOne({ _id:buyer }, { $set:{ freelancer:owner, user:null } });
+    await db.collection('invoices').updateOne({ _id:invoice }, { $set:{ client:buyer, sourceQuote:null } });
+    await db.collection('payments').updateOne({ _id:payment }, { $set:{ recordedBy:owner } });
+    await db.collection('ledgerentries').updateOne({ _id:reversal }, { $set:{ reverses:charge } });
+    const legacy = await db.collection('ledgerentries').insertOne({
+      freelancer:owner, client:buyer, invoice:null, payment:null, reverses:null, amount:1, direction:'DEBIT', type:'CHARGE',
+    });
+    const legacyResult = command(['reconcile','--database',source,'--quiescent'],source);
+    assert.match(legacyResult, /"issueCount": 0/);
+    assert.match(legacyResult, /"legacyEntries": 1/);
+    await db.collection('ledgerentries').updateOne({ _id:legacy.insertedId }, { $set:{ payment:payment.toString() } });
+    assert.match(command(['reconcile','--database',source,'--quiescent'],source,false),/ledger_reference_type/);
+    await db.collection('ledgerentries').deleteOne({ _id:legacy.insertedId });
 
     // Reconciliation detects financial drift without repairing or concealing it.
     await db.collection('payments').updateOne({ _id:payment }, { $set: { amount:401 } });

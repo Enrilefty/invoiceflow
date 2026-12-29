@@ -102,6 +102,12 @@ test('invalid JSON and unexpected server failures omit raw private diagnostics',
   const malformed = await owner.call('post', '/api/finance/expenses')
     .set('Content-Type','application/json').send('{"private-test-marker":').expect(400);
   assert.equal(malformed.body.message, 'Malformed JSON request');
+  const invalidField = await owner.call('post', '/api/finance/expenses').send({
+    vendor: { marker: 'synthetic-private-field-marker' }, category: 'Test',
+    date: '2026-01-01', amount: 100,
+  }).expect(400);
+  assert.deepEqual(invalidField.body.errors, ['Invalid value for vendor']);
+  assert.equal(JSON.stringify(invalidField.body).includes('synthetic-private-field-marker'), false);
   const isolated = express();
   isolated.get('/error', () => { throw new Error('private-server-marker'); });
   isolated.use(errorMiddleware);

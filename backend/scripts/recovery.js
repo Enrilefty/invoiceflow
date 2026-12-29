@@ -173,18 +173,34 @@ async function metadata(db) {
 async function reconciliation(db) {
   const issueCounts = {};
   const flag = code => { issueCounts[code] = (issueCounts[code] ?? 0) + 1; };
-  const users = new Set((await db.collection('users').find({}, { projection: { _id: 1 } }).toArray())
-    .map(user => String(user._id)));
-  const clients = new Map((await db.collection('clients').find({}, { projection: { freelancer: 1 } }).toArray())
-    .map(c => [String(c._id), String(c.freelancer)]));
+  // Raw MongoDB documents can contain a string with the same spelling as an
+  // ObjectId. MongoDB does not consider those values equal in scoped queries.
+  // Reject incorrectly typed identities/references before normalizing valid
+  // ObjectIds into map keys; otherwise a corrupt source can look reconciled.
+  const objectId = value => value instanceof BSON.ObjectId;
+  const validRefs = (row, required, optional = []) =>
+    required.every(key => objectId(row[key])) &&
+    optional.every(key => row[key] == null || objectId(row[key]));
+  const users = new Set();
+  for await (const user of db.collection('users').find({}, { projection: { _id: 1 } })) {
+    if (!validRefs(user, ['_id'])) { flag('user_reference_type'); continue; }
+    users.add(String(user._id));
+  }
+  const clients = new Map();
+  for await (const client of db.collection('clients').find({}, { projection: { freelancer: 1, user: 1 } })) {
+    if (!validRefs(client, ['_id', 'freelancer'], ['user'])) { flag('client_reference_type'); continue; }
+    clients.set(String(client._id), String(client.freelancer));
+  }
   for (const owner of clients.values()) if (!users.has(owner)) flag('orphan_client_owner');
   const groups = new Map();
-  for await (const invoice of db.collection('invoices').find({}, { projection: { freelancer:1, client:1, total:1, status:1 } })) {
+  for await (const invoice of db.collection('invoices').find({}, { projection: { freelancer:1, client:1, total:1, status:1, sourceQuote:1 } })) {
+    if (!validRefs(invoice, ['_id', 'freelancer', 'client'], ['sourceQuote'])) { flag('invoice_reference_type'); continue; }
     groups.set(String(invoice._id), { invoice, payments: [], entries: [] });
     if (!users.has(String(invoice.freelancer))) flag('orphan_invoice_owner');
     if (clients.get(String(invoice.client)) !== String(invoice.freelancer)) flag('invoice_client_scope');
   }
   for await (const payment of db.collection('payments').find({}, { projection: { invoice:1, recordedBy:1, amount:1, status:1 } })) {
+    if (!validRefs(payment, ['_id', 'invoice', 'recordedBy'])) { flag('payment_reference_type'); continue; }
     const group = groups.get(String(payment.invoice));
     if (!group) flag('orphan_payment');
     else group.payments.push(payment);
@@ -193,8 +209,13 @@ async function reconciliation(db) {
   for await (const entry of db.collection('ledgerentries').find({}, { projection: {
     freelancer:1, client:1, invoice:1, payment:1, reverses:1, amount:1, type:1, direction:1,
   } })) {
-    if (entry.invoice == null) {
-      legacyEntries++;
+    const legacy = entry.invoice == null;
+    if (legacy) legacyEntries++;
+    if (!validRefs(entry, ['_id', 'freelancer', 'client'], ['invoice', 'payment', 'reverses'])) {
+      flag('ledger_reference_type');
+      continue;
+    }
+    if (legacy) {
       if (clients.get(String(entry.client)) !== String(entry.freelancer)) flag('legacy_ledger_scope');
       if (!Number.isSafeInteger(entry.amount) || entry.amount <= 0 ||
           !['DEBIT','CREDIT'].includes(entry.direction)) flag('legacy_ledger_amount_or_direction');

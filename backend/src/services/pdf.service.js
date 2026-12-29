@@ -1,6 +1,7 @@
 import { paymentOptions } from './checkout.js';
 import PDFDocument from 'pdfkit';
 import { fromPaise, toPaise } from '../utils/money.js';
+import { brandingBytes } from '../utils/branding.js';
 
 const designs = {
   Classic: { accent: '#111827', banner: '#f3f4f6', tint: '#f3f4f6', align: 'right' },
@@ -9,6 +10,10 @@ const designs = {
 };
 
 export const generateInvoicePdf = async (invoice, payments, freelancer, { quotation = false } = {}) => {
+  // A corrupt stored logo or signature must not produce a misleading PDF.
+  // Validate before creating the document or setting response headers.
+  const logo = brandingBytes(invoice.logo ?? '', 'logo', 422);
+  const signature = brandingBytes(invoice.signature ?? '', 'signature', 422);
   const doc = new PDFDocument({ margin: 50, size: 'A4' });
 
   const currency = invoice.currency || 'INR';
@@ -27,8 +32,8 @@ export const generateInvoicePdf = async (invoice, payments, freelancer, { quotat
 
   // Measure the title/number/status independently of the logo. A long
   // quotation number cannot overlap uploaded branding or the address block.
-  const titleWidth = invoice.logo ? width - 180 : width - 24;
-  const titleX = align === 'left' || !invoice.logo ? left + 12 : left + 168;
+  const titleWidth = logo ? width - 180 : width - 24;
+  const titleX = align === 'left' || !logo ? left + 12 : left + 168;
   const titleY = 57;
   const titleOptions = { width: titleWidth, align };
   doc.font('Helvetica-Bold').fontSize(24);
@@ -36,10 +41,10 @@ export const generateInvoicePdf = async (invoice, payments, freelancer, { quotat
   doc.font('Helvetica').fontSize(11);
   const numberHeight = doc.heightOfString(invoice.number, titleOptions);
   const statusHeight = doc.heightOfString(status, titleOptions);
-  const headerHeight = Math.max(invoice.logo ? 95 : 0, titleHeight + numberHeight + statusHeight + 40);
+  const headerHeight = Math.max(logo ? 95 : 0, titleHeight + numberHeight + statusHeight + 40);
   doc.rect(0, 0, doc.page.width, 9).fill(accent);
   doc.roundedRect(left - 9, 45, width + 18, headerHeight, 6).fill(banner);
-  if (invoice.logo) doc.image(invoice.logo, align === 'left' ? left + width - 155 : left + 12, titleY, {
+  if (logo) doc.image(logo, align === 'left' ? left + width - 155 : left + 12, titleY, {
     fit: [145, 65], align: align === 'left' ? 'right' : 'left', valign: 'center',
   });
   doc.font('Helvetica-Bold').fontSize(24).fillColor(accent).text(title, titleX, titleY, titleOptions);
@@ -173,9 +178,9 @@ export const generateInvoicePdf = async (invoice, payments, freelancer, { quotat
   doc.font('Helvetica').fillColor('#374151').fontSize(10);
   if (invoice.terms) doc.text('Payment terms: ' + invoice.terms, 50, doc.y, { width: 495 }).moveDown();
   if (invoice.notes) doc.text('Notes: ' + invoice.notes, 50, doc.y, { width: 495 }).moveDown();
-  if (invoice.signature) {
+  if (signature) {
     ensureSpace(75);
-    doc.image(invoice.signature, 50, doc.y, { fit: [145, 50] });
+    doc.image(signature, 50, doc.y, { fit: [145, 50] });
     doc.text('Authorised signature', 50, doc.y + 52).moveDown();
   }
   if (quotation) {

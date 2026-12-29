@@ -1,8 +1,14 @@
 import mongoose from 'mongoose';
 import { Invoice } from '../models/invoice.model.js';
-import { Payment } from '../models/payment.model.js';
-import { LedgerEntry } from '../models/ledger.model.js';
-import { Counter } from '../models/counter.model.js';
+// Register financial and account models so readiness checks do not depend on
+// which routes happen to have imported them before a transaction.
+import '../models/payment.model.js';
+import '../models/ledger.model.js';
+import '../models/counter.model.js';
+import '../models/quote.model.js';
+import '../models/user.model.js';
+import '../models/client.model.js';
+import '../models/workspace.model.js';
 import { withLock } from './lock.js';
 
 export const financialError = (status, message) => Object.assign(new Error(message), { status });
@@ -33,20 +39,26 @@ export async function ensureFinancialWritesReady() {
       if (!hello.setName || hello.logicalSessionTimeoutMinutes == null) {
         throw financialError(503, 'Transactional financial writes require a MongoDB replica set');
       }
-      await Promise.all([Invoice.init(), Payment.init(), LedgerEntry.init(), Counter.init()]);
-      // Existing unique indexes are essential across processes. Do not drop,
-      // replace or silently ignore a missing index on an existing database.
-      const requireUnique = async (model, keys) => {
-        const indexes = await model.collection.indexes();
-        if (!indexes.some(index => index.unique && !index.partialFilterExpression &&
-            JSON.stringify(index.key) === JSON.stringify(keys))) {
-          throw financialError(503, `Required unique ${model.modelName} index is missing; inspect database indexes before enabling transactional writes`);
+      // Read metadata only. Model.init(), createIndexes(), and auto-creation
+      // are intentionally absent: existing databases are never repaired here.
+      // Validate declared unique indexes (including account/workspace indexes)
+      // because transactional server startup disables global auto-indexing.
+      for (const model of Object.values(mongoose.models)) {
+        let indexes;
+        try { indexes = await model.collection.indexes(); }
+        catch (error) {
+          if (error.code !== 26 && error.codeName !== 'NamespaceNotFound') throw error;
+          throw financialError(503, `Required ${model.modelName} collection is missing; prepare schema before enabling transactional writes`);
         }
-      };
-      await requireUnique(Payment, { idempotencyKey: 1 });
-      await requireUnique(Invoice, { freelancer: 1, number: 1 });
-      await requireUnique(Invoice, { occurrence: 1 });
-      await requireUnique(Counter, { freelancer: 1 });
+        for (const [keys, options] of model.schema.indexes()) {
+          if (!options.unique) continue;
+          if (!indexes.some(index => index.unique && !index.partialFilterExpression &&
+              Boolean(index.sparse) === Boolean(options.sparse) &&
+              JSON.stringify(index.key) === JSON.stringify(keys))) {
+            throw financialError(503, `Required unique ${model.modelName} index is missing or incompatible; inspect database indexes before enabling transactional writes`);
+          }
+        }
+      }
     })();
     checkedClients.set(client, check);
     check.catch(() => checkedClients.delete(client));
