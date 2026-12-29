@@ -2,6 +2,18 @@
 
 A full-stack web app where **freelancers** create and send invoices to **clients**, record payments, and track what is owed through an **append-only ledger**. **Clients** log in to view and download their invoices. **Admins** audit the platform (read-only over money).
 
+## Screenshots
+
+A preview of the actual InvoiceFlow UI, rendered with synthetic demo records. No real clients, invoices, or payment details are shown.
+
+### Freelancer dashboard (dark mode)
+
+![InvoiceFlow dashboard with revenue overview, invoice status, recent activity and payment reminders](docs/screenshots/dashboard.png)
+
+| Invoice management | Client invoice portal |
+| :---: | :---: |
+| [![InvoiceFlow invoice list with filters, status badges and pagination](docs/screenshots/invoice-management.png)](docs/screenshots/invoice-management.png) | [![Client invoice detail with line items, outstanding balance and payment history](docs/screenshots/client-invoice.png)](docs/screenshots/client-invoice.png) |
+
 ## A. Problem Statement
 
 Freelancers who track money in spreadsheets or simple apps hit the same failures:
