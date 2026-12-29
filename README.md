@@ -1,6 +1,52 @@
-# InvoiceFlow — Freelancer Invoicing & Payment Tracker
+# InvoiceFlow
 
-A full-stack web app where **freelancers** create and send invoices to **clients**, record payments, and track what is owed through an **append-only ledger**. **Clients** log in to view and download their invoices. **Admins** audit the platform (read-only over money).
+InvoiceFlow is an MIT-licensed invoicing and payment tracker for freelancers. Create and send invoices, record payments, and see what is still owed. Balances are calculated from ledger entries instead of an editable balance field.
+
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Contributing](#contributing) · [API reference](docs/api.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md)
+
+> **Development prototype.** Use synthetic records and optional integrations in test mode. This project needs durable transactions, tested backups and a separate security review before use with real financial data.
+
+## What you can do
+
+- **Freelancers:** create, send, filter and export invoices; record payments; review client statements, expenses and reports.
+- **Clients:** view their issued invoices, remaining balances and payment history, and download invoices and completed-payment receipts.
+- **Admins:** review platform activity and manage account status without editing financial records.
+
+<a name="c-how-to-run"></a>
+
+## Quick start
+
+**Prefer Docker?** Follow [Local development with Docker Compose](docs/local-development.md) for a loopback-only stack.
+
+**Native prerequisites:** Node.js 22.12 or newer, npm, and MongoDB running locally on port 27017.
+
+In a fresh checkout:
+
+```sh
+git clone https://github.com/StillnWater/invoiceflow.git
+cd invoiceflow
+npm ci
+npm --prefix backend ci
+npm --prefix frontend ci
+cp backend/.env.example backend/.env
+```
+
+Keep `MONGO_URI` in `backend/.env` pointed at a separate local development database, and replace the example `JWT_SECRET` with a randomly generated local value. Leave email, payment and AI settings blank for the demo. The frontend uses the Vite `/api` proxy by default, so no frontend environment file is needed for this setup.
+
+```sh
+npm run seed  # Optional: add synthetic users, clients and invoices to the local database
+npm run dev
+```
+
+Open [http://localhost:5173](http://localhost:5173). The API listens on port 3000, and [http://localhost:3000/health](http://localhost:3000/health) reports the database connection.
+
+The optional seed command creates these **local-only demo accounts**. Do not seed a publicly accessible or production instance, or reuse the sample passwords.
+
+| Role | Email | Demo password |
+| :--- | :--- | :--- |
+| Freelancer | `alice@invoiceflow.test` | `freelancer123` |
+| Client | `bob@invoiceflow.test` | `client123` |
+| Admin | `admin@invoiceflow.test` | `admin123` |
 
 ## Screenshots
 
@@ -14,188 +60,45 @@ A preview of the actual InvoiceFlow UI, rendered with synthetic demo records. No
 | :---: | :---: |
 | [![InvoiceFlow invoice list with filters, status badges and pagination](docs/screenshots/invoice-management.png)](docs/screenshots/invoice-management.png) | [![Client invoice detail with line items, outstanding balance and payment history](docs/screenshots/client-invoice.png)](docs/screenshots/client-invoice.png) |
 
-## A. Problem Statement
-
-Freelancers who track money in spreadsheets or simple apps hit the same failures:
-
-- **Editable balances** — anyone (or a bug) can overwrite the "amount owed", and nobody can prove what was changed or when.
-- **No audit trail** — when a client disputes a charge, there is no immutable history to point to.
-- **Duplicate payments** — a double-click or a retried request records the same payment twice, corrupting the books.
-- **Lost invoices** — no single place shows what is sent, partially paid, or overdue.
-
-InvoiceFlow solves this by making every money event a **permanent ledger entry** and computing balances only as the sum of those entries.
-
-## B. Solution & Tech Stack
-
-**Core idea:** there is no editable "balance owed" field. Each event writes an immutable ledger entry:
-
-| Event | Ledger entry |
-|---|---|
-| Invoice sent | `CHARGE` (DEBIT — client owes more) |
-| Payment received | `PAYMENT` (CREDIT — client owes less) |
-| Invoice voided | `REVERSAL` (cancels an earlier entry) |
-
-Amount owed = sum of entries. Mongoose hooks protect ledger entries against ordinary model updates and deletes (covered by tests). Payment retries are idempotent and invoice mutations are serialized within one server process. This prototype is not ready for production financial data without durable transactions, operational backups and a separate security review.
-
-| Layer | Choice | Why |
-|---|---|---|
-| Frontend | React 18, Vite, React Router v7 | Fast dev server, SPA routing with role-based guards |
-| Styling | Hand-rolled CSS (design tokens in `:root`) | Zero dependencies, small bundle |
-| Backend | Node.js, Express | Simple, ubiquitous, easy to reason about |
-| Database | MongoDB + Mongoose | Documents fit the domain; schema hooks enforce ledger immutability |
-| Auth | JWT in an HttpOnly cookie (+ Bearer fallback), bcryptjs | Cookie is unreadable to JS → XSS can't steal the session; `tokenVersion` revokes all sessions |
-| Security | helmet, cors, express-rate-limit, cookie-parser | Standard hardening |
-| Money | Integers in paise everywhere | No floating-point rounding errors; converted only at the API edge and in the UI |
-| PDF | PDFKit | Streams invoice PDFs with totals, status stamp and payment history |
-| Email | Nodemailer (optional) | Fails safely — logs and skips when not configured |
-| Tests | Node built-in test runner + Supertest | Zero-config, fast integration tests over real HTTP + MongoDB |
-
-**Architecture:**
-
-```
-React SPA (5173) ──proxy /api──> Express API (3000) ──> MongoDB
-                                  │  auth middleware (JWT cookie, tokenVersion, suspension check)
-                                  │  role middleware (FREELANCER / CLIENT / ADMIN)
-                                  │  services: invoice, ledger, analytics, pdf, email
-                                  │  utils: money (paise), lock (per-invoice mutex)
-                                  └─ ledger writes are append-only; balances are computed, never stored
-```
-
-## C. How to Run
-
-**Prerequisites:** Node.js 22.12+, MongoDB running locally (or an Atlas URI).
-
-```bash
-# 1. Install
-npm install          # root (concurrently)
-npm run install:all  # backend + frontend
-
-# 2. Environment
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env   # only needed if not using the Vite proxy
-
-# 3. Seed demo data
-npm run seed         # idempotent; only for local development
-# To wipe a disposable development database and reseed:
-# INVOICEFLOW_ALLOW_DEMO_RESET=true npm run seed:reset
-
-# 4. Run
-npm run dev          # backend on :3000, frontend on :5173 (Vite proxies /api)
-
-# 5. Tests (uses invoiceflow_test database)
-npm test
-```
-
-**Demo credentials (after seeding, for local development only):**
-
-Do not seed a public or production deployment with these credentials. Use a separate database for development and tests.
-
-| Role | Email | Password |
-|---|---|---|
-| Admin | admin@invoiceflow.test | admin123 |
-| Freelancer | alice@invoiceflow.test | freelancer123 |
-| Client | bob@invoiceflow.test | client123 |
-
-## D. Actors / Roles
-
-| Role | Can | Cannot |
-|---|---|---|
-| **Freelancer** | Manage own clients (optional client logins), create/edit/delete/send/void own invoices, record payments, view statements & analytics, download own PDFs | See anyone else's data; edit anything after send; edit/delete ledger entries |
-| **Client** | View own invoices (only `SENT` and later), download own PDFs, see balance & payment history | See drafts, other clients' invoices, or any data not addressed to them |
-| **Admin** | Platform overview, user directory with search/filter, suspend/reactivate users, read-only invoice audit | Modify any invoice, payment, or ledger entry; suspend self or other admins |
-| **Public** | Register as `FREELANCER` or `CLIENT`; log in | Reach any data endpoint without a valid, non-suspended session |
-
-## E. Actor-wise API docs
-
-All routes are prefixed `/api`. Auth uses the HttpOnly `token` cookie (or `Authorization: Bearer <jwt>`). Errors: `{ message, errors? }`.
-
-### Public / Auth
-| Method | Path | Role | Example body → response |
-|---|---|---|---|
-| POST | `/auth/register` | public | `{name,email,password,role:"FREELANCER"}` → `201 {user}` |
-| POST | `/auth/login` | public | `{email,password}` → `200 {user}` + HttpOnly cookie |
-| POST | `/auth/logout` | auth | → `200 {message}` |
-| GET | `/auth/me` | auth | → `200 {user}` |
-| POST | `/auth/logout-all` | auth | bumps `tokenVersion`, revoking all sessions |
-| POST | `/auth/change-password` | auth | `{currentPassword,newPassword}` |
-
-### Freelancer — Clients
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/clients` | create client (`createLogin:true` → temp password, shown once) |
-| GET | `/clients` | list own (`?archived`) |
-| GET / PUT | `/clients/:id` | details / update |
-| PATCH | `/clients/:id/archive` | archive/unarchive `{archived}` |
-| GET | `/clients/:id/statement` | paginated ledger statement `?startDate&endDate&page&limit`, running balance per entry; date-only filters are UTC calendar days and include the full end date |
-
-### Freelancer — Invoices & payments
-| Method | Path | Purpose |
-|---|---|---|
-| POST | `/invoices` | create draft — server computes subtotal/tax/total from items |
-| GET | `/invoices` | list own `?status&client&page&limit`, includes computed `isOverdue` |
-| GET | `/invoices/:id` | detail + payments + ledger entries |
-| PUT / DELETE | `/invoices/:id` | edit / delete — **DRAFT only** (else `409`) |
-| POST | `/invoices/:id/send` | DRAFT→SENT, writes one `CHARGE`; re-send → `409` |
-| POST | `/invoices/:id/void` | →VOID, writes `REVERSAL`; blocked if completed payments exist |
-| POST | `/invoices/:id/payments` | `{amount,method,reference,idempotencyKey}` — idempotent, overpayment → `400`, concurrency-safe |
-| GET | `/invoices/:id/pdf` | streams PDF (`application/pdf`, `INV-0001.pdf`) |
-
-Example — record a ₹2,000.00 payment:
-```
-POST /api/invoices/<id>/payments
-{ "amount": 200000, "method": "UPI", "reference": "TXN-1", "idempotencyKey": "uuid-1" }
-→ 200 { payment, remainingBalance: 425400, invoiceStatus: "PARTIALLY_PAID" }
-```
-Replaying the same `idempotencyKey` returns the original payment with `200` and creates nothing.
-
-### Freelancer — Analytics
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/analytics/summary?months=6` | KPIs, monthlyRevenue, statusBreakdown, topClients, overdueInvoices (amounts in paise) |
-
-### Client portal
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/invoices` | own invoices, drafts hidden. Use `?page=1&limit=100&includePayments=true` for completed payments on that page only |
-| GET | `/invoices/:id` | own invoice detail (draft → `403`) |
-| GET | `/invoices/:id/pdf` | own PDF |
-
-### Admin (read-only over money)
-| Method | Path | Purpose |
-|---|---|---|
-| GET | `/admin/overview` | users by role, invoices by status, total invoiced/collected (from ledger) |
-| GET | `/admin/users` | `?search&role&status&page&limit` |
-| PATCH | `/admin/users/:id/status` | `{status:"SUSPENDED"|"ACTIVE"}` — not self, not admins; suspension bumps `tokenVersion` so old tokens die immediately |
-| GET | `/admin/invoices` | read-only audit list |
-
-### Health
-`GET /health` → `{status:"ok", db:"connected"}`
-
-## Assumptions
-
-- **Void policy:** an invoice with completed payments **cannot be voided** (refund flow is out of scope); a sent-but-unpaid invoice can be voided, which posts a `REVERSAL` for the charge.
-- **Client login flow:** the freelancer may tick "create client login"; the backend creates a `CLIENT` user with a random temp password shown **once** to the freelancer (email if configured).
-- **Currency:** INR only, stored as integer paise; conversion happens at the API edge and in the UI.
-- **Overdue** is never stored — computed on read from `dueDate` vs today for `SENT`/`PARTIALLY_PAID` invoices.
-- **Client "I've paid" note** is out of scope (ledger changes only via freelancer-recorded payments).
-
-## Test coverage
-
-`npm test` (backend integration and unit tests):
-
-- **Auth** — register, login, wrong password, HttpOnly cookie, duplicate email, invalid role
-- **Authorization** — cross-freelancer and cross-client access → `403`/`404`; non-admin on `/admin/*` → `403`
-- **Invoices** — server-side total calculation with tax & rounding, gap-free sequential numbering, DRAFT-only edit/delete (`409`)
-- **Payments** — partial/full, overpayment rejection, idempotency, append-only reversals and parallel payments in one process
-- **Ledger** — update/delete attempts throw (immutability hooks); void creates `REVERSAL`; statement running balance matches invoice balances
-- **Analytics** — KPIs match manual sums; drafts excluded; empty state for new freelancer
-- **Admin** — overview, user filters, suspend → token immediately rejected, self/admin suspension guards
-
-For frontend checks, run `npm --prefix frontend test -- --run` and `npm --prefix frontend run build`. Existing ledgers created before the reversal fixes require a separate reconciliation; upgrading code does not rewrite existing ledger entries.
-
 ## Contributing
 
-Bug reports, reproducible examples, tests, and focused improvements are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for local setup, safe test isolation, and pull request guidance.
+If you are new to the project, start with an open [good first issue](https://github.com/StillnWater/invoiceflow/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or browse [help wanted](https://github.com/StillnWater/invoiceflow/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22). Check the issue discussion before starting so you do not duplicate someone else's work. Read the [contribution guide](CONTRIBUTING.md) for setup, test isolation and pull request expectations. Follow the [code of conduct](CODE_OF_CONDUCT.md) and [security policy](SECURITY.md).
+
+## Tests
+
+```sh
+# Ensure this is a disposable test database: the backend tests drop it.
+TEST_MONGO_URI=mongodb://127.0.0.1:27017/invoiceflow_test npm test
+npm --prefix frontend test -- --run
+npm --prefix frontend run build
+```
+
+The backend suite exercises account and role boundaries, invoice totals and lifecycle, payment idempotency, ledger and statement balances, analytics and admin workflows. For browser regressions, install the Playwright Chromium browser with `cd frontend && npx playwright install chromium --only-shell`, then run `npm run test:modal` and `npm run test:invoice-filters` from `frontend`.
+
+Never set the test URI to a development or production database. Existing ledgers created before the reversal fixes require separate reconciliation; upgrading does not rewrite existing ledger entries.
+
+## Architecture
+
+The React 18 and Vite frontend uses React Router 7 and CSS design tokens. The Node.js/Express API uses MongoDB through Mongoose, with role and workspace checks on requests. Authentication uses bcryptjs for password hashing and a JWT in an HttpOnly cookie, with a Bearer-token option for API clients. PDF generation uses PDFKit; email uses Nodemailer when configured. Backend tests use the Node.js test runner and Supertest; frontend tests use Vitest and Playwright.
+
+```text
+React SPA (:5173) ── /api proxy ──> Express (:3000) ──> MongoDB
+                                      ├── authentication and role/workspace checks
+                                      ├── invoices, payments, reports and PDFs
+                                      └── append-only ledger for balances
+```
+
+| Event | Ledger effect |
+| :--- | :--- |
+| Invoice sent | `CHARGE` increases the balance owed. |
+| Payment recorded | `PAYMENT` decreases the balance owed. |
+| Unpaid invoice voided | `REVERSAL` offsets the invoice charge. |
+
+Invoice totals, ledger entries and payment amounts are stored as integer minor units (paise for INR). The app calculates balances from ledger entries. Mongoose guards ordinary model-level changes to ledger entries; this is not a tamper-proof audit store. Payment retries use idempotency keys, and invoice mutations are serialized within a single server process, not across multiple instances.
+
+<a name="e-actor-wise-api-docs"></a>
+
+See the [API reference](docs/api.md) for routes, role boundaries and examples.
 
 ## License
 
@@ -203,10 +106,10 @@ InvoiceFlow is released under the [MIT License](LICENSE). Third-party dependenci
 
 ## Invoice management
 
-- In **Invoices**, search by client name or invoice number. Filters use inclusive UTC issue dates and invoice totals in rupees. Select rows on the current page to export CSV or a ZIP of PDFs. Changing pages or filters clears the selection.
+- In **Invoices**, search by client name or invoice number. Filters use inclusive UTC issue dates and invoice totals in the selected currency. Select rows on the current page to export CSV or a ZIP of PDFs. Changing pages or filters clears the selection.
 - **Duplicate** starts a separate draft with a blank due date and no schedule. **My templates** stores reusable line items, rates, terms and branding. Uploaded PNG and JPEG images are resized on a white background for the PDF.
 - Unsubmitted changes and named templates are stored in the current browser profile under the account ID. They can include signatures and persist after logout. Use a private device. **Discard changes** removes the current recovery copy. **Create draft** or **Save changes** saves the invoice on the server.
-- The server rounds each line in paise, subtracts the percentage discount and applies tax to the discounted subtotal. Payment terms are printed instructions. The due date controls reminders.
+- The server rounds each line to a minor currency unit, subtracts the percentage discount and applies tax to the discounted subtotal. Payment terms are printed instructions. The due date controls reminders.
 - Weekly, monthly and yearly schedules start on first send. The server checks at startup and every minute, catching up one missed period per schedule per check. Months with fewer days use the last day and return to the original day when available. Each occurrence creates a draft with a fresh number and the original issue-to-due interval. Review and send each draft manually. Use **Active schedules** to open the original and stop future drafts. Voiding the original also stops the schedule.
 
 ## Clients and payments
