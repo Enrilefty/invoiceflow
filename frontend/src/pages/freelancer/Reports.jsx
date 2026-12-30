@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BarChart, Bar, CartesianGrid, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
 import { Link } from 'react-router-dom';
 import api from '../../api/client';
@@ -56,6 +56,7 @@ function AnnualChart({ rows }) {
 
 export default function Reports() {
   const [month, setMonth] = useState(now);
+  const lastValidMonth = useRef(now);
   const [annual, setAnnual] = useState(true);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -70,6 +71,16 @@ export default function Reports() {
       .catch(err => { if (!controller.signal.aborted) setError(err.response?.data?.message || 'Report unavailable'); });
     return () => controller.abort();
   }, [period]);
+  const changeMonth = value => {
+    if (value) lastValidMonth.current = value;
+    setMonth(value);
+  };
+  const changeAnnual = value => {
+    // Clearing the month input leaves month empty; restoring the last valid
+    // month keeps the visible year and the requested period in sync.
+    if (value && !month) setMonth(lastValidMonth.current);
+    setAnnual(value);
+  };
   return <div className="finance collections">
     <div className="topbar">
       <h1>Financial reports</h1>
@@ -80,10 +91,10 @@ export default function Reports() {
     </div>
     <div className="bulk period">
       <div className="switch">{['Yearly', 'Monthly'].map((name,i) =>
-        <button key={name} aria-pressed={annual === !i} onClick={() => setAnnual(!i)}>{name}</button>)}</div>
-      {annual ? <select aria-label="Report year" value={month.slice(0,4)} onChange={e => setMonth(e.target.value + '-' + (month.slice(5) || '01'))}>
+        <button key={name} aria-pressed={annual === !i} onClick={() => changeAnnual(!i)}>{name}</button>)}</div>
+      {annual ? <select aria-label="Report year" value={month.slice(0,4)} onChange={e => changeMonth(e.target.value + '-' + (month.slice(5) || '01'))}>
         {Array.from({ length: 200 }, (_,i) => <option key={i}>{2099-i}</option>)}
-      </select> : <input aria-label="Report month" type="month" value={month} min="1900-01" max="2099-12" onChange={e => setMonth(e.target.value)}/>}
+      </select> : <input aria-label="Report month" type="month" value={month} min="1900-01" max="2099-12" onChange={e => changeMonth(e.target.value)}/>}
     </div>
     {error && <p role="alert">{error}</p>}
     {!period && <p>Choose a reporting period.</p>}
