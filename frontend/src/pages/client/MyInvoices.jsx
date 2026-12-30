@@ -66,7 +66,9 @@ export function MyInvoicesPage() {
           </table>
         </div>
       )}
-      {pages > 1 && (
+      {/* Only render pagination from the latest successful response, so a
+          previous filter's page count cannot be used while loading. */}
+      {!error && invoices && pages > 1 && (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', marginTop: '1rem' }}>
           <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
           <span className="muted">Page {page} of {pages}</span>
