@@ -8,6 +8,9 @@ import { exportTable } from './invoiceExports';
 const fields = ['revenue', 'tax', 'collected', 'expenses', 'profit'];
 const titles = ['Revenue', 'Tax billed', 'Collected', 'Expenses', 'Profit / loss'];
 const now = new Date().toISOString().slice(0, 7);
+// Months the yearly selector (1900-2099) and the reports API can represent.
+const isSupportedMonth = value =>
+  /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= '1900-01' && value <= '2099-12';
 
 function exportReport(data) {
   const values = row => fields.map(key => fromPaise(row[key]));
@@ -75,15 +78,16 @@ export default function Reports() {
     // Only cache months the yearly selector can represent. A typed month
     // outside 1900-01..2099-12 must not become the value restored when
     // the month input is cleared and Yearly is selected again.
-    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= '1900-01' && value <= '2099-12') {
-      lastValidMonth.current = value;
-    }
+    if (isSupportedMonth(value)) lastValidMonth.current = value;
     setMonth(value);
   };
   const changeAnnual = value => {
-    // Clearing the month input leaves month empty; restoring the last valid
-    // month keeps the visible year and the requested period in sync.
-    if (value && !month) setMonth(lastValidMonth.current);
+    // Clearing the month input leaves month empty, and a typed month such
+    // as 2100-01 is outside the yearly selector's range. Either way,
+    // restoring the last supported month when entering Yearly keeps the
+    // visible year and the requested period in sync, instead of showing
+    // 2099 while requesting (and being rejected for) 2100.
+    if (value && !isSupportedMonth(month)) setMonth(lastValidMonth.current);
     setAnnual(value);
   };
   return <div className="finance collections">

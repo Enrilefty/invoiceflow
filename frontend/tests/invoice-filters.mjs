@@ -131,7 +131,7 @@ function reportResponse(period) {
   };
 }
 
-test('yearly selector recovers after clearing the monthly period', async t => {
+test('yearly selector recovers after clearing or directly switching from an out-of-range month', async t => {
   const page = await browser.newPage();
   t.after(() => page.close());
   page.setDefaultTimeout(10000);
@@ -149,6 +149,11 @@ test('yearly selector recovers after clearing the monthly period', async t => {
     if (url.pathname !== '/api/finance/reports') return route.abort();
     const period = url.searchParams.get('period');
     periods.push(period);
+    // Mirror the real reports API: only 19xx/20xx periods are accepted,
+    // so 2100-01 (and a bare 2100) fail with this 400 instead of data.
+    if (!/^(19|20)\d{2}(-(0[1-9]|1[012]))?$/.test(period ?? '')) {
+      return route.fulfill({ status: 400, json: { message: 'Choose a valid month or year' } });
+    }
     return route.fulfill({ json: reportResponse(period) });
   });
 
@@ -166,13 +171,29 @@ test('yearly selector recovers after clearing the monthly period', async t => {
   assert.equal(periods.at(-1), '2025');
 
   // Regression: an out-of-range typed month must not replace the cached
-  // valid month. Clearing it and returning to Yearly must restore 2025
-  // in both the dropdown and the requested period, never 2100.
+  // valid month. The API rejects 2100-01 with a 400; switching straight
+  // to Yearly without clearing it must restore 2025 in both the dropdown
+  // and the requested period, never show 2099 while requesting 2100.
   await page.getByRole('button', { name: 'Monthly' }).click();
   const monthInput = page.getByLabel('Report month');
   assert.match(await monthInput.inputValue(), /^2025-\d{2}$/);
   await monthInput.fill('2100-01');
-  await page.getByRole('heading', { name: /Profit and loss · 2100-01/ }).waitFor();
+  await page.getByText('Choose a valid month or year', { exact: true }).waitFor();
+  assert.equal(periods.at(-1), '2100-01');
+  await page.getByRole('button', { name: 'Yearly' }).click();
+  await page.getByRole('heading', { name: /Profit and loss · 2025/ }).waitFor();
+  assert.equal(await year.inputValue(), '2025');
+  assert.equal(periods.at(-1), '2025');
+  assert.equal(periods.includes('2100'), false);
+  assert.equal(await page.getByText('Choose a valid month or year', { exact: true }).count(), 0);
+  assert.equal(await exportButton.isEnabled(), true);
+
+  // Same recovery via the clearing path: 2100-01, clear the month input,
+  // then return to Yearly and land back on visible/requested 2025.
+  await page.getByRole('button', { name: 'Monthly' }).click();
+  assert.match(await monthInput.inputValue(), /^2025-\d{2}$/);
+  await monthInput.fill('2100-01');
+  await page.getByText('Choose a valid month or year', { exact: true }).waitFor();
   assert.equal(periods.at(-1), '2100-01');
   await monthInput.fill('');
   await page.getByText('Choose a reporting period.', { exact: true }).waitFor();
