@@ -72,7 +72,12 @@ export default function Reports() {
     return () => controller.abort();
   }, [period]);
   const changeMonth = value => {
-    if (value) lastValidMonth.current = value;
+    // Only cache months the yearly selector can represent. A typed month
+    // outside 1900-01..2099-12 must not become the value restored when
+    // the month input is cleared and Yearly is selected again.
+    if (/^\d{4}-(0[1-9]|1[0-2])$/.test(value) && value >= '1900-01' && value <= '2099-12') {
+      lastValidMonth.current = value;
+    }
     setMonth(value);
   };
   const changeAnnual = value => {
