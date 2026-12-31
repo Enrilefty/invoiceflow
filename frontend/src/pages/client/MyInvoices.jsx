@@ -68,10 +68,10 @@ export function MyInvoicesPage() {
         </div>
       )}
       {/* Keep pagination mounted while another page of the same filter
-          loads, so a focused Prev/Next button keeps keyboard focus. A
-          filter change clears it above and an error hides it, so a previous
-          filter's page count is never shown while loading or after failing. */}
-      {!error && pagination?.view === view && pagination.pages > 1 && (
+          loads or fails, so a focused Prev/Next button keeps keyboard
+          focus and the user can go back after an error. A filter change
+          clears it above, so a previous filter's page count is never shown. */}
+      {pagination?.view === view && pagination.pages > 1 && (
         <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'center', marginTop: '1rem' }}>
           <button className="secondary" disabled={page <= 1} onClick={() => setPage(p => p - 1)}>← Prev</button>
           <span className="muted">Page {page} of {pagination.pages}</span>

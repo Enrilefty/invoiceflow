@@ -140,6 +140,7 @@ test('client pagination resets on filter changes and keeps keyboard focus on pag
   const releaseOutstanding = Promise.withResolvers();
   const requests = [];
   let holdPageTwo = true;
+  let failPageTwo = true;
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
@@ -164,6 +165,10 @@ test('client pagination resets on filter changes and keeps keyboard focus on pag
       await releaseOutstanding.promise;
       return route.fulfill({ status: 500, json: { message: 'Synthetic invoice failure' } });
     }
+    if (number === 2 && failPageTwo) {
+      failPageTwo = false;
+      return route.fulfill({ status: 500, json: { message: 'Synthetic page failure' } });
+    }
     if (number === 2 && holdPageTwo) {
       holdPageTwo = false;
       pageTwoRequested.resolve();
@@ -177,6 +182,20 @@ test('client pagination resets on filter changes and keeps keyboard focus on pag
     const filter = page.getByLabel('Show invoices');
     const next = page.getByRole('button', { name: /Next/ });
     const nextIsFocused = () => next.evaluate(el => el === document.activeElement);
+    await page.getByText('TEST-1', { exact: true }).waitFor();
+    await page.getByText('Page 1 of 3', { exact: true }).waitFor();
+
+    // A failed page request under the same filter keeps the last successful
+    // pagination mounted, keeps focus on Next, and lets Prev go back.
+    const prev = page.getByRole('button', { name: /Prev/ });
+    await next.focus();
+    await page.keyboard.press('Enter');
+    await page.getByText('Synthetic page failure', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Page 2 of 3', { exact: true }).count(), 1);
+    assert.equal(await prev.isEnabled(), true);
+    assert.equal(await next.isEnabled(), true);
+    assert.equal(await nextIsFocused(), true);
+    await prev.click();
     await page.getByText('TEST-1', { exact: true }).waitFor();
     await page.getByText('Page 1 of 3', { exact: true }).waitFor();
 
